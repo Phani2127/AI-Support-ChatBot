@@ -1,102 +1,32 @@
-import { Fragment, type ReactNode } from "react";
 import Icon from "./Icon";
+import CopyButton from "./chat/CopyButton";
+import Markdown from "./chat/Markdown";
 
 export type MessageRole = "user" | "assistant" | "error";
+
+/** A document an answer was grounded in (document chat). */
+export type MessageSource = {
+  fileName: string;
+  chunkIndexes: number[];
+};
 
 type MessageProps = {
   role: MessageRole;
   content: string;
+  sources?: MessageSource[];
+  /** True while the answer is still arriving: hides actions that need the full text. */
+  streaming?: boolean;
 };
 
-function renderInline(text: string): ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_)/g);
+const SPEAKER: Record<MessageRole, string> = {
+  user: "You said: ",
+  assistant: "Assistant said: ",
+  error: "Error: ",
+};
 
-  return tokens.map((token, index) => {
-    if (token.startsWith("**") && token.endsWith("**")) {
-      return <strong key={index}>{token.slice(2, -2)}</strong>;
-    }
-    if (token.startsWith("__") && token.endsWith("__")) {
-      return <strong key={index}>{token.slice(2, -2)}</strong>;
-    }
-    if (token.startsWith("`") && token.endsWith("`")) {
-      return <code key={index}>{token.slice(1, -1)}</code>;
-    }
-    if (token.startsWith("*") && token.endsWith("*")) {
-      return <em key={index}>{token.slice(1, -1)}</em>;
-    }
-    if (token.startsWith("_") && token.endsWith("_")) {
-      return <em key={index}>{token.slice(1, -1)}</em>;
-    }
-    return token;
-  });
-}
-
-function renderMarkdown(content: string): ReactNode[] {
-  const blocks: ReactNode[] = [];
-  let paragraph: string[] = [];
-  let listItems: string[] = [];
-  let listKind: "ul" | "ol" | null = null;
-
-  function flushParagraph() {
-    if (paragraph.length === 0) return;
-
-    blocks.push(
-      <p key={blocks.length}>
-        {paragraph.map((line, index) => (
-          <Fragment key={index}>
-            {index > 0 && <br />}
-            {renderInline(line)}
-          </Fragment>
-        ))}
-      </p>
-    );
-    paragraph = [];
-  }
-
-  function flushList() {
-    if (!listKind || listItems.length === 0) return;
-
-    const items = listItems.map((item, index) => (
-      <li key={index}>{renderInline(item)}</li>
-    ));
-    blocks.push(
-      listKind === "ul"
-        ? <ul key={blocks.length}>{items}</ul>
-        : <ol key={blocks.length}>{items}</ol>
-    );
-    listItems = [];
-    listKind = null;
-  }
-
-  for (const line of content.split(/\r?\n/)) {
-    const unorderedItem = line.match(/^\s*[-*+]\s+(.+)$/);
-    const orderedItem = line.match(/^\s*\d+[.)]\s+(.+)$/);
-    const nextListKind = unorderedItem ? "ul" : orderedItem ? "ol" : null;
-
-    if (nextListKind) {
-      flushParagraph();
-      if (listKind !== nextListKind) flushList();
-      listKind = nextListKind;
-      listItems.push((unorderedItem ?? orderedItem)?.[1] ?? "");
-      continue;
-    }
-
-    flushList();
-    if (!line.trim()) {
-      flushParagraph();
-      continue;
-    }
-    paragraph.push(line);
-  }
-
-  flushList();
-  flushParagraph();
-  return blocks;
-}
-
-export function MessageBubble({ role, content }: MessageProps) {
+export function MessageBubble({ role, content, sources, streaming = false }: MessageProps) {
   const bubbleTone = role === "user"
-    ? "border-transparent bg-gradient-to-br from-blue-strong via-blue-strong to-red text-white shadow-md"
+    ? "border-transparent bg-gradient-to-br from-blue-strong via-blue-strong to-accent text-white shadow-md"
     : role === "error"
       ? "border-red/25 bg-red-soft text-red"
       : "border-blue/15 bg-gradient-to-br from-surface-solid to-blue-soft/25 text-text";
@@ -105,21 +35,51 @@ export function MessageBubble({ role, content }: MessageProps) {
     : role === "error"
       ? "border-red/25 bg-red-soft text-red"
       : "border-blue/15 bg-gradient-to-br from-surface-solid to-blue-soft text-blue";
+  const canCopy = role === "assistant" && !streaming && content.trim() !== "";
 
   return (
-    <div className={`flex w-full items-end gap-2 ${role === "user" ? "justify-end" : ""}`}>
+    <div className={`message-in group flex w-full items-end gap-2 ${role === "user" ? "justify-end" : ""}`}>
       {role !== "user" && (
-        <span className={`grid size-[30px] shrink-0 place-items-center rounded-[11px] border ${avatarTone} max-[700px]:size-[27px] max-[700px]:rounded-[10px]`}>
+        <span className={`grid size-[30px] shrink-0 place-items-center self-start rounded-[11px] border ${avatarTone} max-[700px]:size-[27px] max-[700px]:rounded-[10px]`}>
           <Icon name={role === "error" ? "alert" : "bot"} size={16} />
         </span>
       )}
-      <div className={`max-w-[min(78%,720px)] wrap-anywhere rounded-[17px] border px-[15px] py-3 text-sm leading-relaxed shadow-sm max-[700px]:max-w-[84%] max-[700px]:px-3 max-[700px]:py-2.5 max-[700px]:text-[13px] ${role === "user" ? "rounded-br-[5px]" : role === "assistant" ? "rounded-bl-[5px]" : ""} ${bubbleTone}`}>
-        {role === "assistant"
-          ? <div className="whitespace-normal [&_p]:m-0 [&_p]:whitespace-pre-wrap [&_p+p]:mt-[0.65em] [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-[1.4em] [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-[1.4em] [&_li]:pl-0.5 [&_li+li]:mt-1 [&_li::marker]:text-red [&_strong]:font-extrabold [&_strong]:text-blue-strong [&_code]:rounded [&_code]:bg-blue-soft [&_code]:px-1 [&_code]:text-[0.92em] [&_code]:text-blue">{renderMarkdown(content)}</div>
-          : content}
+      <div className={`flex min-w-0 max-w-[min(78%,720px)] flex-col ${role === "user" ? "items-end" : "items-start"} max-[700px]:max-w-[84%]`}>
+        <div
+          className={`wrap-anywhere rounded-[17px] border px-[15px] py-3 text-sm leading-relaxed shadow-sm max-[700px]:px-3 max-[700px]:py-2.5 max-[700px]:text-[13px] ${role === "user" ? "whitespace-pre-wrap rounded-br-[5px]" : role === "assistant" ? "w-full rounded-bl-[5px]" : ""} ${bubbleTone}`}
+          role={role === "error" ? "alert" : undefined}
+        >
+          <span className="sr-only">{SPEAKER[role]}</span>
+          {role === "assistant" ? <Markdown content={content} /> : content}
+          {streaming && role === "assistant" && (
+            <span className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-current align-baseline" aria-hidden="true" />
+          )}
+        </div>
+
+        {sources && sources.length > 0 && !streaming && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5" aria-label="Sources used for this answer">
+            <span className="text-[11px] font-semibold text-muted">Sources</span>
+            {sources.map((source) => (
+              <span
+                className="inline-flex max-w-[220px] items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] text-muted"
+                key={source.fileName}
+                title={`${source.fileName} (${source.chunkIndexes.length === 1 ? "section" : "sections"} ${source.chunkIndexes.map((i) => i + 1).join(", ")})`}
+              >
+                <Icon name="file" size={12} />
+                <span className="truncate">{source.fileName}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {canCopy && (
+          <div className="mt-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+            <CopyButton text={content.trim()} label="Copy" ariaLabel="Copy answer" />
+          </div>
+        )}
       </div>
       {role === "user" && (
-        <span className="grid size-[30px] shrink-0 place-items-center rounded-[11px] border border-transparent bg-gradient-to-br from-blue to-red text-white max-[700px]:size-[27px] max-[700px]:rounded-[10px]">
+        <span className="grid size-[30px] shrink-0 place-items-center self-start rounded-[11px] border border-transparent bg-gradient-to-br from-blue to-accent text-white max-[700px]:size-[27px] max-[700px]:rounded-[10px]">
           <Icon name="user" size={16} />
         </span>
       )}
@@ -129,7 +89,7 @@ export function MessageBubble({ role, content }: MessageProps) {
 
 export function TypingIndicator({ label = "Thinking..." }: { label?: string }) {
   return (
-    <div className="flex w-full items-end gap-2" role="status" aria-live="polite">
+    <div className="message-in flex w-full items-end gap-2" role="status" aria-live="polite">
       <span className="grid size-[30px] shrink-0 place-items-center rounded-[11px] border border-blue/15 bg-gradient-to-br from-surface-solid to-blue-soft text-blue max-[700px]:size-[27px] max-[700px]:rounded-[10px]">
         <Icon name="bot" size={16} />
       </span>

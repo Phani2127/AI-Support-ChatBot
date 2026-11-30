@@ -45,12 +45,12 @@ export default function UploadZone({ documents, uploading, deletingId, onFiles, 
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
-      <label className={`group flex min-h-[76px] cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-blue/40 bg-gradient-to-r from-blue-soft via-surface-subtle to-red-soft px-[15px] py-3 text-muted transition hover:border-blue hover:shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_9%,transparent)] max-[700px]:min-h-[68px] max-[700px]:gap-2 max-[700px]:p-[9px] ${dragging ? "border-blue shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_9%,transparent)]" : ""}`}>
+      <label className={`group flex min-h-[76px] cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-blue/40 bg-gradient-to-r from-blue-soft via-surface-subtle to-accent-soft px-[15px] py-3 text-muted transition hover:border-blue hover:shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_9%,transparent)] max-[700px]:min-h-[68px] max-[700px]:gap-2 max-[700px]:p-[9px] ${dragging ? "border-blue shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_9%,transparent)]" : ""}`}>
         <input
           ref={fileRef}
           type="file"
           multiple
-          hidden
+          className="sr-only-input"
           accept={ACCEPTED_FILES}
           disabled={uploading}
           onChange={(e) => pick(Array.from(e.target.files ?? []))}
@@ -60,25 +60,26 @@ export default function UploadZone({ documents, uploading, deletingId, onFiles, 
           <strong className="text-[13px] font-semibold text-text max-[700px]:text-xs">{uploading ? "Uploading your documents..." : "Add documents to your conversation"}</strong>
           <span className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap max-[700px]:text-[10px]">{uploading ? "Your files will be searchable when processing finishes" : `Drop files here or click to browse · ${ACCEPTED_LABEL}`}</span>
         </span>
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-blue/25 bg-surface-solid px-3 py-2 text-xs font-semibold text-blue-strong transition group-hover:border-red/40 group-hover:text-red max-[700px]:p-[7px] max-[700px]:text-[0px]">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-blue/25 bg-surface-solid px-3 py-2 text-xs font-semibold text-blue-strong transition group-hover:border-accent/40 group-hover:text-accent max-[700px]:p-[7px] max-[700px]:text-[0px]">
           <Icon name="plus" size={16} />
           Browse files
         </span>
       </label>
 
       {documents.length > 0 && (
-        <div className="flex flex-wrap gap-2 pt-2">
+        <ul className="m-0 flex list-none flex-wrap gap-2 p-0 pt-2" aria-label="Attached documents">
           {documents.map((document) => (
-            <span
+            <li
               key={document.id}
               className={`inline-flex max-w-[260px] items-center gap-1.5 overflow-hidden rounded-full border px-2 py-1 text-[11px] max-[700px]:max-w-full ${document.status === "processing" ? "border-amber/25 bg-amber-soft text-amber" : document.status === "completed" ? "border-green/25 bg-green-soft text-green" : "border-red/25 bg-red-soft text-red"}`}
               title={`${document.file_name} — ${STATUS_LABEL[document.status]}`}
             >
               <span className="inline-flex shrink-0"><Icon name={STATUS_ICON[document.status]} size={14} /></span>
               <span className="overflow-hidden text-ellipsis whitespace-nowrap">{document.file_name}</span>
+              <span className="sr-only">{STATUS_LABEL[document.status]}</span>
               <button
                 type="button"
-                className="grid size-[22px] shrink-0 place-items-center rounded-full text-inherit transition hover:bg-surface-solid hover:text-red disabled:cursor-not-allowed disabled:opacity-55"
+                className="grid size-8 shrink-0 place-items-center rounded-full text-inherit transition hover:bg-surface-solid hover:text-red disabled:cursor-not-allowed disabled:opacity-55"
                 aria-label={`Delete ${document.file_name}`}
                 title={`Delete ${document.file_name}`}
                 disabled={deletingId !== null}
@@ -86,9 +87,9 @@ export default function UploadZone({ documents, uploading, deletingId, onFiles, 
               >
                 {deletingId === document.id ? <span className="size-2.5 animate-spin rounded-full border-[1.5px] border-current border-r-transparent" /> : <Icon name="trash" size={13} />}
               </button>
-            </span>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );

@@ -1,10 +1,13 @@
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import HistoryPanel from "./HistoryPanel";
 import UploadZone from "./UploadZone";
 import type { ConversationSummary, Message, UploadedDocument } from "./types";
 import Icon from "../Icon";
 import { MessageBubble, TypingIndicator } from "../MessageBubble";
+import { ChatShell, HeaderButton } from "../chat/ChatShell";
+import Composer from "../chat/Composer";
+import MessageList from "../chat/MessageList";
 
 const STORAGE_KEY = "documentChat.conversationId";
 
@@ -47,16 +50,12 @@ export default function DocumentChat() {
   const [messages, setMessages] = useState<Message[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
   const streamAbortRef = useRef<AbortController | null>(null); // in-flight answer stream
   const epochRef = useRef(0); // bumps when the chat is switched/reset to drop stale responses
   const convRef = useRef<number | null>(null); // synchronous copy of conversationId for batch uploads
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading, uploading]);
+  const stoppedRef = useRef(false); // the user pressed Stop (not an error)
 
   useEffect(() => {
     const dialog = deleteDialogRef.current;
@@ -202,8 +201,7 @@ export default function DocumentChat() {
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function submit() {
     const question = input.trim();
     if (!question || conversationId === null || loading) return;
     const epoch = epochRef.current;
@@ -214,6 +212,7 @@ export default function DocumentChat() {
 
     // Empty assistant bubble that fills up as tokens arrive
     push({ role: "assistant", content: "" });
+    stoppedRef.current = false;
     const controller = new AbortController();
     streamAbortRef.current = controller;
 
@@ -229,7 +228,15 @@ export default function DocumentChat() {
             return [...prev.slice(0, -1), { ...last, content: last.content + token }];
           });
         },
-        controller.signal
+        controller.signal,
+        (sources) => {
+          if (epoch !== epochRef.current) return;
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (!last || last.role !== "assistant") return prev;
+            return [...prev.slice(0, -1), { ...last, sources }];
+          });
+        }
       );
     } catch (error) {
       if (epoch !== epochRef.current) return;
@@ -238,11 +245,16 @@ export default function DocumentChat() {
         const last = prev[prev.length - 1];
         return last?.role === "assistant" && last.content === "" ? prev.slice(0, -1) : prev;
       });
-      push({ role: "error", content: errorText(error) });
+      if (!stoppedRef.current) push({ role: "error", content: errorText(error) });
     } finally {
       if (streamAbortRef.current === controller) streamAbortRef.current = null;
       if (epoch === epochRef.current) setLoading(false);
     }
+  }
+
+  function stop() {
+    stoppedRef.current = true;
+    streamAbortRef.current?.abort();
   }
 
   function newChat() {
@@ -293,40 +305,27 @@ export default function DocumentChat() {
     }
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      e.currentTarget.form?.requestSubmit();
-    }
-  }
+  const last = messages[messages.length - 1];
+  const streaming = loading && last?.role === "assistant" && last.content !== "";
 
   return (
-    <main className="chat relative mx-[22px] my-[18px] flex h-[calc(100%-36px)] w-[min(100%-44px,1040px)] min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-xl backdrop-blur-lg max-[700px]:mx-[11px] max-[700px]:my-[11px] max-[700px]:h-[calc(100%-22px)] max-[700px]:w-[calc(100%-22px)] max-[700px]:rounded-[19px]">
-      <header className="flex min-h-[78px] shrink-0 items-center justify-between gap-4 border-b border-border bg-gradient-to-r from-blue-soft via-surface-solid to-red-soft px-6 py-4 max-[700px]:min-h-[70px] max-[700px]:gap-2 max-[700px]:px-[15px] max-[700px]:py-3 max-[560px]:grid max-[560px]:grid-cols-1 max-[560px]:gap-2">
-        <div className="flex min-w-0 items-center gap-3 max-[420px]:gap-2">
-          <span className="grid size-[42px] shrink-0 place-items-center rounded-[14px] border border-blue/15 bg-gradient-to-br from-blue-soft to-red-soft text-blue max-[700px]:size-[37px] max-[700px]:rounded-xl"><Icon name="file" size={21} /></span>
-          <div>
-            <h1 className="m-0 text-base font-bold tracking-tight text-text max-[700px]:text-sm">Document assistant</h1>
-            <p className="mt-1 mb-0 text-xs text-muted max-[700px]:max-w-[45vw] max-[700px]:overflow-hidden max-[700px]:text-[10px] max-[700px]:text-ellipsis max-[700px]:whitespace-nowrap max-[560px]:max-w-[78vw]">Upload files and get answers grounded in their contents</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 max-[560px]:justify-self-end max-[420px]:gap-1">
-          <button
-            type="button"
-            className={`inline-flex min-h-[39px] items-center justify-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-[13px] font-semibold text-text transition hover:-translate-y-px hover:border-blue/45 hover:bg-blue-soft hover:text-blue max-[700px]:min-h-9 max-[700px]:px-2.5 max-[700px]:text-xs max-[420px]:px-2 ${showHistory ? "border-blue/45 bg-blue-soft text-blue" : ""}`}
-            aria-expanded={showHistory}
+    <ChatShell
+      icon="file"
+      title="Document assistant"
+      subtitle="Upload files and get answers grounded in their contents"
+      actions={
+        <>
+          <HeaderButton
+            icon="history"
+            label="History"
+            active={showHistory}
+            expanded={showHistory}
             onClick={() => { void refreshHistory(); setShowHistory((s) => !s); }}
-          >
-            <Icon name="history" size={17} />
-            <span>History</span>
-          </button>
-          <button type="button" className="inline-flex min-h-[39px] items-center justify-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-[13px] font-semibold text-text transition hover:-translate-y-px hover:border-blue/45 hover:bg-blue-soft hover:text-blue max-[700px]:min-h-9 max-[700px]:px-2.5 max-[700px]:text-xs max-[420px]:px-2" onClick={newChat}>
-            <Icon name="plus" size={17} />
-            <span>New chat</span>
-          </button>
-        </div>
-      </header>
-
+          />
+          <HeaderButton icon="plus" label="New chat" onClick={newChat} />
+        </>
+      }
+    >
       {showHistory && (
         <HistoryPanel
           conversations={history}
@@ -343,41 +342,33 @@ export default function DocumentChat() {
         onDelete={(id) => void handleDelete(id)}
       />
 
-      <div className="messages flex min-h-0 flex-1 flex-col gap-[19px] overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0,color-mix(in_srgb,var(--blue-soft)_46%,transparent),transparent_56%),var(--surface)] px-[clamp(16px,5vw,58px)] py-[26px] max-[700px]:gap-[15px] max-[700px]:px-[13px] max-[700px]:py-[19px]" aria-live="polite">
+      <MessageList messages={messages} busy={loading}>
         {messages.map((m, i) =>
           m.content === "" ? null : (
-            <MessageBubble key={i} role={m.role} content={m.content} />
+            <MessageBubble
+              key={i}
+              role={m.role}
+              content={m.content}
+              sources={m.sources}
+              streaming={streaming && i === messages.length - 1}
+            />
           )
         )}
         {uploading && <TypingIndicator label="Uploading document..." />}
         {/* Shown until the first token arrives */}
-        {loading && messages[messages.length - 1]?.content === "" && (
-          <TypingIndicator />
-        )}
-        <div ref={bottomRef} />
-      </div>
+        {loading && last?.content === "" && <TypingIndicator />}
+      </MessageList>
 
-      <form className="mx-6 mb-5 flex items-end gap-2.5 rounded-[17px] border border-border bg-surface-subtle p-2 shadow-sm transition focus-within:border-blue/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_10%,transparent)] max-[700px]:mx-3 max-[700px]:mb-3 max-[700px]:gap-1.5 max-[700px]:rounded-[14px] max-[700px]:p-1.5" onSubmit={(e) => void handleSubmit(e)} autoComplete="off">
-        <textarea
-          className="min-h-[42px] max-h-[120px] min-w-0 flex-1 resize-none rounded-[11px] border-0 bg-transparent px-3 py-2.5 text-sm leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed max-[700px]:min-h-[39px] max-[700px]:px-[9px] max-[700px]:py-[9px] max-[700px]:text-[13px]"
-          rows={1}
-          value={input}
-          onKeyDown={onKeyDown}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={conversationId !== null ? "Ask about your documents... (Enter to send)" : "Upload a document first"}
-          disabled={conversationId === null}
-          aria-label="Ask about your documents"
-        />
-        <button
-          type="submit"
-          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-strong to-red px-[15px] text-[13px] font-bold text-white shadow-md transition hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-50 max-[700px]:min-h-[39px] max-[700px]:px-[11px] max-[700px]:text-xs dark:text-slate-950"
-          disabled={loading || conversationId === null || !input.trim()}
-          aria-label="Send message"
-        >
-          <span>Send</span>
-          <Icon name="send" size={17} />
-        </button>
-      </form>
+      <Composer
+        value={input}
+        onChange={setInput}
+        onSubmit={() => void submit()}
+        onStop={stop}
+        loading={loading}
+        disabled={conversationId === null}
+        placeholder={conversationId !== null ? "Ask about your documents..." : "Upload a document first"}
+        label="Ask about your documents"
+      />
 
       {pendingDelete && (
         <dialog
@@ -450,6 +441,6 @@ export default function DocumentChat() {
           </div>
         </div>
       )}
-    </main>
+    </ChatShell>
   );
 }

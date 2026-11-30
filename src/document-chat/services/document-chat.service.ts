@@ -123,6 +123,27 @@ function formatAnswerMessage(context: string, question: string): string {
   return `DOCUMENT CONTENT:\n${context}\n\nUSER'S LATEST QUESTION:\n${question}`;
 }
 
+/** A document an answer drew on, with the (zero-based) chunk numbers used. */
+export interface AnswerSource {
+  fileName: string;
+  chunkIndexes: number[];
+}
+
+/** Groups the chunks that reached the prompt by file, in order of first appearance. */
+export function toAnswerSources(chunks: RetrievedChunk[]): AnswerSource[] {
+  const byFile = new Map<string, Set<number>>();
+  for (const chunk of chunks) {
+    const indexes = byFile.get(chunk.file_name) ?? new Set<number>();
+    indexes.add(chunk.chunk_index);
+    byFile.set(chunk.file_name, indexes);
+  }
+
+  return [...byFile].map(([fileName, indexes]) => ({
+    fileName,
+    chunkIndexes: [...indexes].sort((a, b) => a - b),
+  }));
+}
+
 /** Retrieve context and load history; null if nothing relevant was found. */
 async function buildChainInput(
   history: DocumentChatMessageHistory,
@@ -199,9 +220,9 @@ console.log(`Retrieved ${chunks.length} document chunks :`, chunks);
   );
 
   return {
-    history: answerHistory,
-    context,
-    question,
+    input: { history: answerHistory, context, question },
+    // Only the chunks that survived the token budget are real sources
+    sources: toAnswerSources(answerChunks),
   };
 }
 
@@ -221,7 +242,8 @@ export async function answerDocumentQuestion(
   question: string
 ): Promise<string> {
   const history = new DocumentChatMessageHistory(conversationId, HISTORY_LIMIT);
-  const input = await buildChainInput(history, conversationId, question);
+  const prepared = await buildChainInput(history, conversationId, question);
+  const input = prepared?.input;
 
   let answer = FALLBACK_RESPONSE;
   if (input) {
@@ -244,10 +266,12 @@ export async function streamDocumentAnswer(
   conversationId: number,
   question: string,
   onToken: (token: string) => void | Promise<void>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onSources?: (sources: AnswerSource[]) => void | Promise<void>
 ): Promise<string> {
   const history = new DocumentChatMessageHistory(conversationId, HISTORY_LIMIT);
-  const input = await buildChainInput(history, conversationId, question);
+  const prepared = await buildChainInput(history, conversationId, question);
+  const input = prepared?.input;
 
   let answer = "";
 
@@ -255,6 +279,9 @@ export async function streamDocumentAnswer(
     answer = FALLBACK_RESPONSE;
     await onToken(answer);
   } else {
+    // Tell the client which documents the answer is based on before it starts streaming
+    if (prepared) await onSources?.(prepared.sources);
+
     let inputTokens = 0;
     let outputTokens = 0;
     let totalTokens = 0;

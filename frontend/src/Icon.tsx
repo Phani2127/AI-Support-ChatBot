@@ -3,19 +3,24 @@ import type { ReactNode } from "react";
 export type IconName =
   | "activity"
   | "alert"
+  | "arrowDown"
   | "bot"
   | "chat"
   | "check"
+  | "chevronDown"
   | "clock"
+  | "copy"
   | "eye"
   | "eyeOff"
   | "file"
   | "headset"
   | "history"
+  | "logOut"
   | "moon"
   | "plus"
   | "send"
   | "sparkles"
+  | "stop"
   | "sun"
   | "trash"
   | "upload"
@@ -31,6 +36,11 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
       <path d="M12 9v4m0 4h.01" />
+    </>
+  ),
+  arrowDown: (
+    <>
+      <path d="M12 5v14m-6-6 6 6 6-6" />
     </>
   ),
   bot: (
@@ -51,10 +61,21 @@ const paths: Record<IconName, ReactNode> = {
       <path d="m8 12 2.5 2.5L16 9" />
     </>
   ),
+  chevronDown: (
+    <>
+      <path d="m6 9 6 6 6-6" />
+    </>
+  ),
   clock: (
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5l3 2" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h9" />
     </>
   ),
   eye: (
@@ -89,6 +110,12 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M3 3v5h5m4-1v5l3 2" />
     </>
   ),
+  logOut: (
+    <>
+      <path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3" />
+      <path d="m16 17 5-5-5-5m5 5H9" />
+    </>
+  ),
   moon: (
     <>
       <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />
@@ -109,6 +136,11 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />
       <path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" />
+    </>
+  ),
+  stop: (
+    <>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
     </>
   ),
   sun: (

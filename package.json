@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test --test-force-exit \"src/**/*.test.ts\"",
+    "test": "tsx --test --test-force-exit \"src/**/*.test.ts\" \"frontend/src/**/*.test.ts\" && cd frontend && tsx --test --test-force-exit \"src/**/*.test.tsx\"",
     "dev:frontend": "vite",
     "build:frontend": "vite build",
     "db:generate": "prisma generate",

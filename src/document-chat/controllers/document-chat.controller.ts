@@ -298,6 +298,7 @@ export async function streamQuestion(req: Request, res: Response) {
       parsed.question,
       sendPaced,
       controller.signal,
+      (sources) => send({ sources }),
     );
     send({ done: true });
   } catch (error) {

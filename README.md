@@ -36,7 +36,9 @@ animation details, and the custom dashboard illustration. The root page (`/`)
 introduces the application, its RAG workflow, and shortcuts to each workspace.
 The navigation includes basic chat
 (`/basic-chat`), FAQ and order support (`/gemini-chat`), and document chat
-(`/document-chat`). A theme toggle switches between light and dark appearance.
+(`/document-chat`). Users can choose light or dark appearance and select one of
+four saved color palettes: Ocean Breeze (default), AI Aura, Midnight Pulse, or
+Classic Blue + Red.
 
 ## Technology
 
@@ -108,9 +110,22 @@ The navigation includes basic chat
 
    A missing branch contributes zero. This fuses **ranks**, not raw cosine
    distances and keyword scores. Matching chunk IDs are deduplicated and ties
-   are ordered deterministically; the result never exceeds `k` (the document
-   retrieval service currently requests `k = 5`).
-5. The selected chunks, filenames, recent conversation history, and question
+   are ordered deterministically; the result never exceeds `k`. With reranking
+   enabled (the default) the retrieval service requests `k = RERANK_CANDIDATES`
+   (20) instead of 5, and step 5 picks the final 5.
+5. **Reranking.** RRF only knows each chunk's rank in two retrieval lists, not
+   whether the chunk really answers the question. A Gemini call (temperature 0,
+   JSON output) therefore scores every candidate from 0 to 10 against the
+   rewritten question in one request. Chunks scoring below `RERANK_MIN_SCORE`
+   (default 2) are dropped, and the best 5 go forward, highest score first;
+   ties keep the retrieval order. Passages are sent as untrusted data (the
+   prompt tells the model never to follow instructions found inside them) and
+   are truncated to `RERANK_PASSAGE_CHARS`. If the call fails, times out or
+   returns unusable output, the plain hybrid-search order is used, so
+   reranking can only improve an answer, never block one. The call is skipped
+   when there is nothing to choose between. Set `RERANK_ENABLED=false` to
+   turn it off.
+6. The selected chunks, filenames, recent conversation history, and question
    are sent to Gemini. The system prompt instructs the model to answer only
    from the supplied document content, not to follow instructions found inside
    a document, and to use this fallback when there is no relevant context or
@@ -118,7 +133,7 @@ The navigation includes basic chat
 
    > I couldn't find sufficient information to answer this question from the uploaded documents.
 
-6. The answer is returned as a normal response or streamed using
+7. The answer is returned as a normal response or streamed using
    Server-Sent Events. Document-chat history is persisted in PostgreSQL and
    recent messages are included in follow-up prompts.
 
@@ -200,6 +215,12 @@ Authentication, OTP, email and CORS variables (`JWT_SECRET`, `OTP_*`, `SMTP_*`,
 | `VECTOR_MAX_DISTANCE` | Maximum vector cosine distance | `.env.example`: `0.40`; code default: `0.4` |
 | `KEYWORD_MIN_RANK` | Minimum PostgreSQL keyword rank | `.env.example`: `0.001`; code default: `0.01` |
 | `DOCUMENT_CHAT_MAX_INPUT_TOKENS` | Prompt token budget for document chat | `10000` |
+| `RERANK_ENABLED` | Rerank retrieved document chunks with Gemini (one extra model call per question) | `true`; set `false` to disable |
+| `RERANK_CANDIDATES` | Chunks fetched from hybrid search for the reranker to choose from | `20` |
+| `RERANK_MIN_SCORE` | Drop chunks the reranker scores below this (0-10); `0` keeps everything | `2` |
+| `RERANK_MODEL` | Model used for reranking (a small, fast model is enough) | `GEMINI_CHAT_MODEL` |
+| `RERANK_TIMEOUT_MS` | Give up and use the original order after this long | `8000` |
+| `RERANK_PASSAGE_CHARS` | Characters of each chunk shown to the reranker | `1200` |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection settings | `.env.example` uses port `5433` |
 | `REDIS_HOST`, `REDIS_PORT` | Redis connection settings for BullMQ | `127.0.0.1:6379` |
 | `PORT` | Backend HTTP port | `.env.example`: `3003` |

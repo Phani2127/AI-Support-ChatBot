@@ -1,4 +1,5 @@
 import { authFetch } from "../auth/session";
+import type { MessageSource } from "../MessageBubble";
 import type { ConversationSummary, DocumentStatus, UploadedDocument } from "./types";
 
 function toDocument(d: { id: number; file_name: string; status?: string }): UploadedDocument {
@@ -105,7 +106,8 @@ export async function streamMessage(
   conversationId: number,
   message: string,
   onToken: (token: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onSources?: (sources: MessageSource[]) => void
 ): Promise<void> {
   let res: Response;
   try {
@@ -133,6 +135,16 @@ export async function streamMessage(
     if (!line) return false;
     const event = JSON.parse(line.slice(6));
     if (event.error) throw new Error(event.error);
+    if (Array.isArray(event.sources)) {
+      onSources?.(
+        (event.sources as { fileName?: unknown; chunkIndexes?: unknown }[])
+          .filter((s) => typeof s.fileName === "string")
+          .map((s) => ({
+            fileName: s.fileName as string,
+            chunkIndexes: Array.isArray(s.chunkIndexes) ? (s.chunkIndexes as number[]) : []
+          }))
+      );
+    }
     if (typeof event.token === "string") onToken(event.token);
     return event.done === true;
   }

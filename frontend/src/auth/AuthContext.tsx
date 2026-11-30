@@ -6,6 +6,8 @@ type AuthState = {
   user: AuthUser | null;
   /** True while a stored token is being validated on startup. */
   loading: boolean;
+  /** The server rejected the stored token (expired or revoked); cleared on the next login. */
+  sessionExpired: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (input: Parameters<typeof api.register>[0]) => Promise<void>;
   logout: () => Promise<void>;
@@ -16,6 +18,7 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(() => getToken() !== null);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   // Restore the session from a stored token
   useEffect(() => {
@@ -34,7 +37,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Any API call answered with 401 (expired / revoked token) ends the session
   useEffect(() => {
-    const onUnauthorized = () => setUser(null);
+    const onUnauthorized = () => {
+      setUser(null);
+      setSessionExpired(true);
+    };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
@@ -42,21 +48,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const startSession = useCallback((session: api.Session) => {
     setToken(session.accessToken);
     setUser(session.user);
+    setSessionExpired(false);
   }, []);
 
   const value = useMemo<AuthState>(
     () => ({
       user,
       loading,
+      sessionExpired,
       login: async (email, password) => startSession(await api.login({ email, password })),
       register: async (input) => startSession(await api.register(input)),
       logout: async () => {
         await api.logoutRequest();
         clearToken();
         setUser(null);
+        setSessionExpired(false);
       }
     }),
-    [user, loading, startSession]
+    [user, loading, sessionExpired, startSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
