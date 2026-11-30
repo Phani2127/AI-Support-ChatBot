@@ -166,3 +166,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .art-float-bottom { left: -1px; }
 }
 }
+
+/* Hand cursor on every clickable control. Tailwind v4 resets buttons to the default
+   arrow; this rule is unlayered so it wins. Disabled buttons keep their own cursor
+   (not-allowed), which signals that they cannot be clicked. */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+summary,
+select:not(:disabled),
+input[type="file"]:not(:disabled),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled) {
+  cursor: pointer;
+}
