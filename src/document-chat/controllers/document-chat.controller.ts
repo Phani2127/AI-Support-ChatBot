@@ -16,6 +16,7 @@ import {
   getDocumentMessages,
   listDocumentConversations,
 } from "../services/document-conversation.service.js";
+import { currentUser } from "../../auth/authenticate.middleware.js";
 import { processDocument } from "../services/document-processing.service.js";
 import {
   answerDocumentQuestion,
@@ -61,6 +62,7 @@ export async function createConversation(req: Request, res: Response) {
     }
 
     const conversationId = await createDocumentConversation(
+      currentUser(req).id,
       title?.trim() || undefined,
     );
 
@@ -79,9 +81,9 @@ export async function createConversation(req: Request, res: Response) {
   }
 }
 
-export async function listConversations(_req: Request, res: Response) {
+export async function listConversations(req: Request, res: Response) {
   try {
-    const conversations = await listDocumentConversations();
+    const conversations = await listDocumentConversations(currentUser(req).id);
     return res.status(200).json({ conversations });
   } catch (error) {
     console.error("List conversations error:", error);
@@ -148,7 +150,7 @@ export async function listDocuments(req: Request, res: Response) {
       return res.status(400).json({ error: "Invalid conversation ID." });
     }
 
-    if (!(await documentConversationExists(conversationId))) {
+    if (!(await documentConversationExists(conversationId, currentUser(req).id))) {
       return res
         .status(404)
         .json({ error: "Document conversation not found." });
@@ -174,18 +176,21 @@ export async function deleteDocument(req: Request, res: Response) {
       });
     }
 
-    const deleted = await deleteConversationDocument(
+    const result = await deleteConversationDocument(
       conversationId,
       documentId,
     );
 
-    if (!deleted) {
+    if (!result.deleted) {
       return res.status(404).json({
         error: "Document not found in this conversation.",
       });
     }
 
-    return res.status(200).json({ message: "Document deleted successfully." });
+    return res.status(200).json({
+      message: "Document deleted successfully.",
+      conversationDeleted: result.conversationDeleted,
+    });
   } catch (error) {
     console.error("Document deletion error:", error);
     return res.status(500).json({ error: "Failed to delete document." });
@@ -212,7 +217,7 @@ async function parseQuestionRequest(
     return null;
   }
 
-  if (!(await documentConversationExists(conversationId))) {
+  if (!(await documentConversationExists(conversationId, currentUser(req).id))) {
     res.status(404).json({ error: "Document conversation not found." });
     return null;
   }
@@ -318,7 +323,7 @@ export async function getMessages(req: Request, res: Response) {
       return res.status(400).json({ error: "Invalid conversation ID." });
     }
 
-    if (!(await documentConversationExists(conversationId))) {
+    if (!(await documentConversationExists(conversationId, currentUser(req).id))) {
       return res
         .status(404)
         .json({ error: "Document conversation not found." });

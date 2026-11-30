@@ -1,3 +1,4 @@
+import { authFetch } from "./auth/session";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { MessageBubble, TypingIndicator } from "./MessageBubble";
@@ -93,7 +94,7 @@ export default function GeminiChat() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/gemini-chat", {
+      const res = await authFetch("/api/gemini-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, conversationId: conversationId ?? undefined })
@@ -134,33 +135,33 @@ export default function GeminiChat() {
   }
 
   return (
-    <main className="chat">
-      <header className="chat-header">
-        <div className="chat-heading">
-          <span className="chat-title-icon support"><Icon name="headset" size={21} /></span>
+    <main className="chat relative mx-[22px] my-[18px] flex h-[calc(100%-36px)] w-[min(100%-44px,1040px)] min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-xl backdrop-blur-lg max-[700px]:mx-[11px] max-[700px]:my-[11px] max-[700px]:h-[calc(100%-22px)] max-[700px]:w-[calc(100%-22px)] max-[700px]:rounded-[19px]">
+      <header className="flex min-h-[78px] shrink-0 items-center justify-between gap-4 border-b border-border bg-gradient-to-r from-blue-soft via-surface-solid to-red-soft px-6 py-4 max-[700px]:min-h-[70px] max-[700px]:gap-2 max-[700px]:px-[15px] max-[700px]:py-3">
+        <div className="flex min-w-0 items-center gap-3 max-[420px]:gap-2">
+          <span className="grid size-[42px] shrink-0 place-items-center rounded-[14px] border border-red/25 bg-gradient-to-br from-red-soft to-blue-soft text-red max-[700px]:size-[37px] max-[700px]:rounded-xl"><Icon name="headset" size={21} /></span>
           <div>
-            <h1>Customer support</h1>
-            <p>Answers from FAQs, with live order lookup</p>
+            <h1 className="m-0 text-base font-bold tracking-tight text-text max-[700px]:text-sm">Customer support</h1>
+            <p className="mt-1 mb-0 text-xs text-muted max-[700px]:max-w-[45vw] max-[700px]:overflow-hidden max-[700px]:text-[10px] max-[700px]:text-ellipsis max-[700px]:whitespace-nowrap">Answers from FAQs, with live order lookup</p>
           </div>
         </div>
-        <button type="button" className="button button-secondary" onClick={newChat}>
+        <button type="button" className="inline-flex min-h-[39px] shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-[13px] font-semibold text-text transition hover:-translate-y-px hover:border-blue/45 hover:bg-blue-soft hover:text-blue max-[700px]:min-h-9 max-[700px]:px-2.5 max-[700px]:text-xs" onClick={newChat}>
           <Icon name="plus" size={17} />
-          <span>New chat{conversationId ? ` (#${conversationId})` : ""}</span>
+          <span>New chat</span>
         </button>
       </header>
 
-      <div className="sample-prompts">
-        <span className="sample-heading"><Icon name="sparkles" size={15} /> Try a prompt</span>
-        <div className="samples">
+      <div className="shrink-0 border-b border-border bg-gradient-to-r from-blue-soft/50 via-surface-subtle to-red-soft/40 px-6 pt-3 max-[700px]:px-[14px] max-[700px]:pt-2.5">
+        <span className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-muted uppercase"><Icon className="text-red" name="sparkles" size={15} /> Try a prompt</span>
+        <div className="flex gap-2 overflow-x-auto px-0 pb-3 [scrollbar-width:thin] max-[700px]:pb-[9px]">
           {SAMPLES.map((s) => (
-            <button key={s} type="button" disabled={loading} onClick={() => void send(s)}>
+            <button className="shrink-0 rounded-full border border-border bg-surface-solid px-3 py-2 text-xs whitespace-nowrap text-muted transition hover:border-blue/45 hover:bg-blue-soft hover:text-blue-strong disabled:cursor-not-allowed disabled:opacity-55" key={s} type="button" disabled={loading} onClick={() => void send(s)}>
               {s}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="messages" aria-live="polite">
+      <div className="messages flex min-h-0 flex-1 flex-col gap-[19px] overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0,color-mix(in_srgb,var(--blue-soft)_46%,transparent),transparent_56%),var(--surface)] px-[clamp(16px,5vw,58px)] py-[26px] max-[700px]:gap-[15px] max-[700px]:px-[13px] max-[700px]:py-[19px]" aria-live="polite">
         {messages.map((m, i) => (
           <MessageBubble key={i} role={m.role} content={m.content} />
         ))}
@@ -168,9 +169,9 @@ export default function GeminiChat() {
         <div ref={bottomRef} />
       </div>
 
-      <form className="chat-composer" onSubmit={handleSubmit} autoComplete="off">
+      <form className="mx-6 mb-5 flex items-end gap-2.5 rounded-[17px] border border-border bg-surface-subtle p-2 shadow-sm transition focus-within:border-blue/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_10%,transparent)] max-[700px]:mx-3 max-[700px]:mb-3 max-[700px]:gap-1.5 max-[700px]:rounded-[14px] max-[700px]:p-1.5" onSubmit={handleSubmit} autoComplete="off">
         <input
-          className="chat-input"
+          className="min-h-[42px] min-w-0 flex-1 rounded-[11px] border-0 bg-transparent px-3 py-2.5 text-sm leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed max-[700px]:min-h-[39px] max-[700px]:px-[9px] max-[700px]:py-[9px] max-[700px]:text-[13px]"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask a support question..."
@@ -179,7 +180,7 @@ export default function GeminiChat() {
         />
         <button
           type="submit"
-          className="button button-primary send-button"
+          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-strong to-red px-[15px] text-[13px] font-bold text-white shadow-md transition hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-50 max-[700px]:min-h-[39px] max-[700px]:px-[11px] max-[700px]:text-xs dark:text-slate-950"
           disabled={loading || !input.trim()}
           aria-label="Send message"
         >

@@ -1,3 +1,4 @@
+import { authFetch } from "./auth/session";
 type StreamEvent = {
   conversationId?: unknown;
   token?: unknown;
@@ -34,7 +35,7 @@ export async function streamBasicChat(
   let response: Response;
 
   try {
-    response = await fetch("/api/chat/stream", {
+    response = await authFetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

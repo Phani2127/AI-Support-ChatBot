@@ -5,12 +5,15 @@ import {
   getConversationHistory,
 } from "../services/conversation.service.js";
 
-import { pool } from "../config/database.js";
+import { prisma } from "../config/prisma.js";
 
 async function main() {
   try {
     // 1. Create a conversation
-    const conversationId = await createConversation();
+    // Conversations belong to a user: use the first registered one
+    const owner = await prisma.user.findFirst({ orderBy: { id: "asc" } });
+    if (!owner) throw new Error("Register a user first.");
+    const conversationId = await createConversation(Number(owner.id));
 
     console.log("Conversation created:", conversationId);
 
@@ -35,7 +38,7 @@ async function main() {
   } catch (error) {
     console.error("Test failed:", error);
   } finally {
-    await pool.end();
+    await prisma.$disconnect();
   }
 }
 

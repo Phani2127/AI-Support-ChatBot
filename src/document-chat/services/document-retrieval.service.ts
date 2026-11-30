@@ -1,4 +1,4 @@
-import { pool } from "../../config/database.js";
+import { prisma, toNumber } from "../../config/prisma.js";
 import { searchDocumentChunks } from "./document-vector-store.service.js";
 
 export interface RetrievedChunk {
@@ -14,17 +14,12 @@ const TOP_K = 5;
 async function getSearchableDocuments(
   conversationId: number
 ): Promise<Map<number, string>> {
-  const result = await pool.query(
-    `SELECT d.id, d.file_name
-     FROM documents d
-     JOIN conversation_documents cd
-       ON cd.document_id = d.id
-     WHERE cd.conversation_id = $1
-       AND d.status = 'completed'`,
-    [conversationId]
-  );
+  const documents = await prisma.document.findMany({
+    where: { status: "completed", conversations: { some: { conversationId } } },
+    select: { id: true, fileName: true },
+  });
 
-  return new Map(result.rows.map((row) => [Number(row.id), row.file_name as string]));
+  return new Map(documents.map((d) => [toNumber(d.id), d.fileName]));
 }
 
 /** Hybrid-search chunks across the conversation's completed documents. */

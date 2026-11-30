@@ -1,33 +1,50 @@
-import { pool } from "../config/database.js";
+import { prisma, toNumber } from "../config/prisma.js";
 
 export interface Message {
   id: number;
   conversation_id: number;
   role: "user" | "assistant";
   content: string;
-  created_at: Date;
+  created_at: Date | null;
 }
 
-// Create a new conversation
-export async function createConversation(): Promise<number> {
-  const result = await pool.query(
-    `INSERT INTO conversations DEFAULT VALUES
-     RETURNING id`
-  );
-
-  return result.rows[0].id;
+function toMessage(row: {
+  id: bigint;
+  conversationId: bigint;
+  role: string;
+  content: string;
+  createdAt: Date | null;
+}): Message {
+  return {
+    id: toNumber(row.id),
+    conversation_id: toNumber(row.conversationId),
+    role: row.role as Message["role"],
+    content: row.content,
+    created_at: row.createdAt,
+  };
 }
 
-// Check whether a conversation exists
+// Create a new conversation owned by the user
+export async function createConversation(userId: number): Promise<number> {
+  const conversation = await prisma.conversation.create({
+    data: { userId },
+    select: { id: true },
+  });
+
+  return toNumber(conversation.id);
+}
+
+// Check whether a conversation exists AND belongs to this user (false for both
+// "missing" and "someone else's", so callers answer 404 without leaking which)
 export async function conversationExists(
-  conversationId: number
+  conversationId: number,
+  userId: number
 ): Promise<boolean> {
-  const result = await pool.query(
-    `SELECT 1 FROM conversations WHERE id = $1`,
-    [conversationId]
-  );
+  const count = await prisma.conversation.count({
+    where: { id: conversationId, userId },
+  });
 
-  return (result.rowCount ?? 0) > 0;
+  return count > 0;
 }
 
 // Save a message in an existing conversation
@@ -36,49 +53,27 @@ export async function saveMessage(
   role: "user" | "assistant",
   content: string
 ): Promise<void> {
-  await pool.query(
-    `INSERT INTO messages (conversation_id, role, content)
-     VALUES ($1, $2, $3)`,
-    [conversationId, role, content]
-  );
-
-  // Update the conversation's last activity time
-  await pool.query(
-    `UPDATE conversations
-     SET updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1`,
-    [conversationId]
-  );
+  await prisma.$transaction([
+    prisma.message.create({ data: { conversationId, role, content } }),
+    // Update the conversation's last activity time
+    prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    }),
+  ]);
 }
 
-// Retrieve last 10 messages in a conversation
+// Retrieve last 10 messages in a conversation (oldest first)
 export async function getConversationHistory(
   conversationId: number
 ): Promise<Message[]> {
-  const result = await pool.query(
-    `SELECT
-       id,
-       conversation_id,
-       role,
-       content,
-       created_at
-     FROM (
-       SELECT
-         id,
-         conversation_id,
-         role,
-         content,
-         created_at
-       FROM messages
-       WHERE conversation_id = $1
-       ORDER BY id DESC
-       LIMIT 10
-     ) recent_messages
-     ORDER BY id ASC`,
-    [conversationId]
-  );
+  const recent = await prisma.message.findMany({
+    where: { conversationId },
+    orderBy: { id: "desc" },
+    take: 10,
+  });
 
-  return result.rows as Message[];
+  return recent.reverse().map(toMessage);
 }
 
 // Save or update a conversation summary
@@ -86,63 +81,55 @@ export async function saveConversationSummary(
   conversationId: number,
   summary: string
 ): Promise<void> {
-  await pool.query(
-    `UPDATE conversations
-     SET summary = $1,
-         updated_at = CURRENT_TIMESTAMP
-     WHERE id = $2`,
-    [summary, conversationId]
-  );
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { summary, updatedAt: new Date() },
+  });
 }
 
 // Retrieve a conversation summary
 export async function getConversationSummary(
   conversationId: number
 ): Promise<string | null> {
-  const result = await pool.query(
-    `SELECT summary
-     FROM conversations
-     WHERE id = $1`,
-    [conversationId]
-  );
+  const conversation = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { summary: true },
+  });
 
-  return result.rows[0]?.summary ?? null;
+  return conversation?.summary ?? null;
 }
+
 // Number of most recent messages kept verbatim (never summarized/deleted)
 export const KEEP_RECENT_MESSAGES = Number(process.env.KEEP_RECENT_MESSAGES ?? 10);
 // Minimum number of older messages needed before a summary is generated
 export const SUMMARY_MIN_MESSAGES = Number(process.env.SUMMARY_MIN_MESSAGES ?? 10);
 
+// Messages older than the most recent KEEP_RECENT_MESSAGES (oldest first)
 export async function getMessagesToSummarize(
   conversationId: number
 ): Promise<Message[]> {
-  const result = await pool.query(
-    `SELECT id, conversation_id, role, content, created_at
-     FROM messages
-     WHERE conversation_id = $1
-       AND id NOT IN (
-         SELECT id
-         FROM messages
-         WHERE conversation_id = $1
-         ORDER BY id DESC
-         LIMIT $2
-       )
-     ORDER BY id ASC`,
-    [conversationId, KEEP_RECENT_MESSAGES]
-  );
+  const keep = await prisma.message.findMany({
+    where: { conversationId },
+    orderBy: { id: "desc" },
+    take: KEEP_RECENT_MESSAGES,
+    select: { id: true },
+  });
 
-  return result.rows as Message[];
+  const older = await prisma.message.findMany({
+    where: { conversationId, id: { notIn: keep.map((m) => m.id) } },
+    orderBy: { id: "asc" },
+  });
+
+  return older.map(toMessage);
 }
+
 export async function deleteSummarizedMessages(
   conversationId: number,
   messageIds: number[]
 ): Promise<void> {
   if (messageIds.length === 0) return;
 
-  await pool.query(
-    `DELETE FROM messages
-     WHERE conversation_id = $1
-       AND id = ANY($2::bigint[])`,
-    [conversationId, messageIds]
-  );
+  await prisma.message.deleteMany({
+    where: { conversationId, id: { in: messageIds } },
+  });
 }

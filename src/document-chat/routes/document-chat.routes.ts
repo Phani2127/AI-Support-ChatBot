@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { requireConversationOwner } from "../../auth/ownership.middleware.js";
+import { documentConversationExists } from "../services/document-conversation.service.js";
 import { documentUpload } from "../middleware/document-upload.middleware.js";
 import {
   askQuestion,
@@ -12,6 +14,17 @@ import {
 } from "../controllers/document-chat.controller.js";
 
 const router = Router();
+
+// Every route containing :conversationId is restricted to that conversation's owner.
+// Runs before the handlers (and before multer, so nothing is written to disk for
+// non-owners). The caller is already authenticated by requireAuth in app.ts.
+router.param(
+  "conversationId",
+  requireConversationOwner(
+    documentConversationExists,
+    "Document conversation not found."
+  )
+);
 
 // Conversations
 router.get("/conversations", listConversations);

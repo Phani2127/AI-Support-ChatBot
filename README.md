@@ -30,8 +30,11 @@ Reciprocal Rank Fusion (RRF) before passing context to the language model.
 
 ## Frontend workspace
 
-The root page (`/`) is a dashboard introducing the application, its RAG workflow,
-and shortcuts to each workspace. The navigation includes basic chat
+The frontend uses Tailwind CSS utility classes for its responsive dashboard,
+navigation, and chat workspaces. A small stylesheet retains theme tokens,
+animation details, and the custom dashboard illustration. The root page (`/`)
+introduces the application, its RAG workflow, and shortcuts to each workspace.
+The navigation includes basic chat
 (`/basic-chat`), FAQ and order support (`/gemini-chat`), and document chat
 (`/document-chat`). A theme toggle switches between light and dark appearance.
 
@@ -40,7 +43,7 @@ and shortcuts to each workspace. The navigation includes basic chat
 | Area | Technology in this project |
 | --- | --- |
 | Backend/API | Node.js, TypeScript, Express 5 |
-| Frontend | React 19, Vite |
+| Frontend | React 19, Vite, Tailwind CSS 4 |
 | Chat and generation | Google Gemini API; default chat model `gemini-2.5-flash` |
 | Embeddings | Google `gemini-embedding-001`, configured for 1536 dimensions |
 | RAG integration | LangChain documents, text splitters, prompts, output parser, and PGVectorStore |
@@ -82,6 +85,10 @@ and shortcuts to each workspace. The navigation includes basic chat
 2. The rewritten query is embedded using the `RETRIEVAL_QUERY` task type. The
    query embedding must have the configured 1536 dimensions.
 3. Two retrieval branches run against the conversation's documents:
+   - **Metadata filtering** first limits both branches to IDs of completed
+     documents attached to the active conversation. The SQL predicate is
+     `metadata->>'document_id' = ANY($2::text[])`; this prevents chunks from
+     other conversations or unattached documents from entering the results.
    - **Vector search** uses pgvector cosine distance (`<=>`). A candidate is
      retained when its distance is at most `VECTOR_MAX_DISTANCE`; lower
      distances indicate closer matches.
@@ -179,6 +186,10 @@ chunks to the language model.
 Copy `.env.example` to `.env` and set your own Gemini API key and local
 configuration. Do not commit `.env` or API keys.
 
+Authentication, OTP, email and CORS variables (`JWT_SECRET`, `OTP_*`, `SMTP_*`,
+`CORS_ORIGIN`, ...) are documented in `.env.example` and in
+[Authentication & authorization](#authentication--authorization).
+
 | Variable | Purpose | Example/default |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Google Gemini API credential; required for generation and embeddings | Set your own key |
@@ -201,118 +212,227 @@ guarantees. In particular, keyword rank depends on the terms and contents in
 your documents. Evaluate representative questions and inspect retrieval logs
 before tuning either threshold.
 
-## Local development
+## Getting started (new clone)
 
-Prerequisites:
+Follow these steps once to get a working copy running on your machine. Commands
+are shown for Git Bash / macOS / Linux; PowerShell equivalents are given where
+they differ. Run every command from the **project root** (the folder that
+contains `package.json` and `prisma/`), not from `frontend/`.
 
-- Node.js and npm compatible with the versions in `package.json`.
-- Docker Desktop with Docker Compose.
-- A Google Gemini API key.
+### Prerequisites
 
-1. Install dependencies:
+- **Node.js** - a current LTS release (the project is developed on Node 24) and npm.
+- **Docker Desktop** with Docker Compose - runs PostgreSQL (with pgvector) and Redis.
+- **A Google Gemini API key** - create one in Google AI Studio.
+- Optional: SMTP credentials. Without them no password-reset email is sent, but in
+  development the OTP is shown on screen and in the server console, so you can
+  still test the whole flow.
 
-   ```powershell
-   npm install
-   ```
+### 1. Clone and install
 
-2. Copy `.env.example` to `.env`, set `GEMINI_API_KEY`, and review the database,
-   Redis, and port values. The provided Compose configuration maps PostgreSQL
-   host port `5433` to container port `5432`.
+```bash
+git clone <repository-url>
+cd ai-customer-support
+npm install --legacy-peer-deps
+```
 
-3. Start PostgreSQL and Redis:
+`--legacy-peer-deps` is needed for the current dependency tree: `@langchain/community`
+declares a peer whose `dotenv` range conflicts with the installed version.
 
-   ```powershell
-   docker compose up -d postgres redis
-   ```
+### 2. Configure `.env`
 
-   On a new PostgreSQL data volume, Compose runs `docker/postgres/init.sql`
-   automatically. It creates the application tables and indexes. For the
-   example order lookups, optionally load sample orders:
+```bash
+cp .env.example .env            # PowerShell: Copy-Item .env.example .env
+```
 
-   ```powershell
-   Get-Content .\docker\postgres\seed.sql | docker compose exec -T postgres psql -U admin -d support_db
-   ```
+Open `.env` and set these three values (the rest of the defaults work locally):
 
-   Replace the database user and name with your `.env` values if you changed
-   the defaults. Docker does not rerun initialization scripts for an existing
-   data volume. To apply the idempotent schema script to an existing local
-   container, run:
+| Variable | What to put |
+| --- | --- |
+| `GEMINI_API_KEY` | Your Gemini API key |
+| `DB_PASSWORD` | Any password for the local database (Docker uses it to create the database) |
+| `JWT_SECRET` | A long random string - generate one with the command below |
 
-   ```powershell
-   Get-Content .\docker\postgres\init.sql | docker compose exec -T postgres psql -U admin -d support_db
-   ```
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
 
-4. Start the API, document worker, and frontend in separate terminals:
+The server refuses to start if `JWT_SECRET` is missing, shorter than 32 characters,
+or still the placeholder from `.env.example`.
 
-   ```powershell
-   npm run dev
-   ```
+Keep `NODE_ENV=development` on your own machine. Never use it anywhere else: in
+development mode the password-reset OTP is returned in API responses. Deployed
+environments must set `NODE_ENV=production`.
 
-   ```powershell
-   npm run worker:documents
-   ```
+### 3. Start PostgreSQL and Redis
 
-   ```powershell
-   npm run dev:frontend
-   ```
+```bash
+docker compose up -d postgres redis
+docker compose ps
+```
 
-   The example configuration uses backend port `3003`, which matches the Vite
-   API proxy. The frontend is served at `http://localhost:5173`. If you change
-   the backend port, update the proxy in `vite.config.ts` as well.
+Wait until both services show `healthy` (about 10 seconds). PostgreSQL is published on
+host port `5433` and Redis on `6379`. If either port is already in use, stop whatever
+uses it or change `DB_PORT` / `REDIS_PORT` in `.env`.
 
-5. Check backend availability at `http://localhost:3003/health`.
+### 4. Create the database schema
 
-Useful scripts:
+```bash
+npm run db:generate     # generate the Prisma client
+npm run db:migrate      # create all tables and indexes, enable pgvector
+npm run db:status       # should report "Database schema is up to date"
+```
+
+The schema is managed with Prisma Migrate - see
+[Database schema and migrations](#database-schema-and-migrations). The database starts
+empty, so this step is required.
+
+### 5. Load sample data (optional)
+
+```bash
+# sample orders for the order-lookup demo
+docker compose exec -T postgres psql -U admin -d support_db < docker/postgres/seed.sql
+# PowerShell: Get-Content .\docker\postgres\seed.sql | docker compose exec -T postgres psql -U admin -d support_db
+
+# sample FAQs and their embeddings (calls Gemini)
+npm run ingest:faqs
+```
+
+Use your own `DB_USER` / `DB_NAME` from `.env` if you changed them. `ingest:faqs` is not
+idempotent - running it twice inserts the FAQs twice.
+
+### 6. Run the app
+
+Start each of these in its own terminal:
+
+```bash
+npm run dev                 # API on http://localhost:3003
+npm run worker:documents    # processes uploaded documents (needed for Document Chat)
+npm run dev:frontend        # UI on http://localhost:5173
+```
+
+Check the API at http://localhost:3003/health. If you change `PORT`, update the proxy
+in `vite.config.ts` to match.
+
+### 7. Use it
+
+1. Open http://localhost:5173 and **register** an account. Basic Chat, FAQ + orders
+   and Document Chat all require you to be logged in.
+2. Try each chat. For Document Chat, upload a file and wait for its status to become
+   `completed` (this needs the worker from step 6).
+3. To test password recovery, log out and use **Forgot password**. In development the
+   OTP appears on the verification screen and in the API console.
+
+### Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `JWT_SECRET must be set…` or "still the placeholder" | Set a generated `JWT_SECRET` in `.env` (step 2) |
+| `Set DB_PASSWORD in .env` from Docker Compose | `DB_PASSWORD` is missing or empty in `.env` |
+| `port is already allocated` | Another container/service uses 5433 or 6379; stop it or change the port in `.env` |
+| `db:migrate` cannot connect | Wait for `docker compose ps` to show `healthy`; check `DB_PORT` matches the Compose port |
+| `Cannot find module …generated/prisma` | Run `npm run db:generate` |
+| `Could not find Prisma Schema` | You are not in the project root |
+| Uploaded document stays `processing` | The worker is not running: `npm run worker:documents` |
+| `npm install` fails with `ERESOLVE` | Add `--legacy-peer-deps` |
+| Redirected to login after every action | Your session expired (default 1 hour) or the token was revoked; log in again |
+
+### Stopping, resuming and starting over
+
+```bash
+docker compose stop                # stop the containers, keep all data
+docker compose start               # start them again later
+docker compose down -v             # DELETE the database and Redis data completely
+```
+
+To start from a clean database after `down -v`, repeat steps 3-5. To wipe only the
+database while the containers keep running (run from the project root):
+
+```bash
+npx prisma migrate reset --force   # drops every table and re-applies the migrations
+```
+
+Both commands delete all users, conversations, documents and FAQ embeddings. Uploaded
+files stay in `uploads/documents/` and can be deleted by hand.
+
+### Useful scripts
 
 | Command | Purpose |
 | --- | --- |
-| `npm run build` | Compile TypeScript into `dist/` |
-| `npm test` | Run hybrid-search integration tests; requires a PostgreSQL database with pgvector |
+| `npm run dev` / `npm run worker:documents` / `npm run dev:frontend` | Run the API, the document worker and the UI |
+| `npm run build` / `npm run build:frontend` | Compile the backend into `dist/` / build the frontend |
+| `npm start` | Run the compiled backend (`dist/server.js`) |
+| `npm test` | Run the unit and API tests; no database needed. Set `TEST_DB_NAME` to also run the database tests |
+| `npm run db:generate` / `db:migrate` / `db:migrate:dev` / `db:status` / `db:studio` | Prisma client and migrations (see below) |
 | `npm run ingest:faqs` | Insert the sample FAQ set into the `faqs` table |
 | `npm run test:search` | Run the repository's search test script |
 
-`npm run ingest:faqs` inserts new rows with generated IDs. It is not an
-idempotent upsert, so repeated runs can add duplicate sample FAQs.
+## Database schema and migrations
 
-## Database schema and indexes
+The relational schema lives in `prisma/schema.prisma` and is managed with
+**Prisma Migrate** (`prisma/migrations`). All relational tables are accessed
+through Prisma Client (`src/config/prisma.ts`):
 
-`docker/postgres/init.sql` is the project schema bootstrap. It enables pgvector
-and creates:
-
-- `faqs` for FAQ questions, answers, and 1536-dimensional embeddings.
+- `users` and `password_reset_otps` for authentication.
 - `orders` for order-status tool lookups.
-- `conversations` and `messages` for the basic and Gemini customer-support
-  chats. `conversations.summary` stores compacted chat history.
+- `conversations` and `messages` for the Gemini (FAQ + orders) chat.
+  `conversations.summary` stores compacted chat history.
 - `document_conversations`, `documents`, `conversation_documents`, and
   `document_messages` for document-chat sessions, uploads, attachments, and
   history.
-- `document_vectors` for LangChain PGVectorStore content, metadata, and
-  embeddings.
 
-The application does **not** use the sample `document_chunks` table from some
-manual setups. Document chunks are stored in `document_vectors`, with
-`document_id` and `chunk_index` in its JSON metadata.
+Conversations carry a `user_id` owner column. The basic chat is held in memory.
 
-The bootstrap adds HNSW cosine indexes for `faqs.embedding` and
-`document_vectors.embedding`, a GIN expression index for
-`to_tsvector('english', text)`, and a B-tree expression index for the
-`document_id` metadata filter. It also adds the conversation/message and
-document relationship indexes used by the API. The full SQL is in
-`docker/postgres/init.sql`; optional sample order rows are in
-`docker/postgres/seed.sql`. FAQ samples are inserted separately by
-`npm run ingest:faqs`.
+**Raw SQL is kept only for pgvector.** Prisma cannot model or query vector
+columns, so `faqs` (FAQ embeddings) and `document_vectors` (LangChain
+PGVectorStore content, metadata and embeddings) are read and written with SQL
+through the `pg` pool in `src/config/database.ts`. The hybrid document search
+uses a custom SQL query instead of PGVectorStore's built-in search so the
+metadata condition applies identically to vector and keyword candidates before
+RRF. Both tables are declared in the Prisma schema so Migrate leaves them alone.
+The old unused `document_chunks` table was dropped by migration `2_drop_legacy_document_chunks`.
 
-The schema script uses `IF NOT EXISTS` for repeatable setup, but it is not a
-general-purpose migration system: that clause will not update the definition of
-an already-existing table. Review existing schemas before applying changes to
-databases with custom table definitions. On large, actively used databases,
-build new indexes with `CREATE INDEX CONCURRENTLY` in a separate, non-transactional
-operation to reduce write blocking.
+What Prisma cannot express is written by hand in the migration SQL: the
+`vector` extension, HNSW indexes (`faqs`, `document_vectors`), the
+GIN full-text index, the case-insensitive unique email index, and the `role` /
+`purpose` / `attempts` CHECK constraints.
 
-HNSW is approximate nearest-neighbor search. It can reduce vector-search
-latency, but recall and index size/build time depend on the corpus and
-parameters. Verify retrieval quality and query plans on your own data. The
-full-text branch continues to use its GIN index independently.
+### Commands
+
+| Command | Purpose |
+|---|---|
+| `npm run db:generate` | Generate Prisma Client into `src/generated` (git-ignored; also runs before `dev`, `build` and `test`) |
+| `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) - new databases and production |
+| `npm run db:migrate:dev` | Create/apply a migration after editing `schema.prisma` (development) |
+| `npm run db:status` | Show which migrations are applied |
+| `npm run db:studio` | Browse data in Prisma Studio |
+
+The connection comes from `DATABASE_URL` if set, otherwise from the `DB_*`
+variables.
+
+### Existing databases
+
+`0_init` is a baseline that matches the schema this project already used. A
+database that already has those tables must be marked as up to date instead of
+re-created:
+
+```powershell
+npx prisma migrate resolve --applied 0_init
+```
+
+(Already done for the primary dev database. New databases just run
+`npm run db:migrate`.) Never run `prisma migrate reset` against data you want
+to keep.
+
+### Database tests
+
+`src/db.integration.test.ts` exercises the Prisma data layer against a real
+database. It is skipped unless `TEST_DB_NAME` is set; point it at a throwaway
+database that has had `npm run db:migrate` applied, never at your dev data:
+
+```powershell
+$env:TEST_DB_NAME = "prisma_verify"; npm test
+```
 
 ## API overview
 
@@ -355,3 +475,59 @@ signatures for formats that support reliable signature detection.
 - Thresholds trade recall for precision and should be evaluated on the target
   content, not copied blindly from the example environment file.
 
+
+## Authentication & authorization
+
+All chat endpoints (`/api/chat`, `/api/gemini-chat`, `/api/document-chat`) require a JWT
+(`Authorization: Bearer <token>`); conversations belong to the user who created them.
+
+### Setup
+
+1. Set `JWT_SECRET` (32+ random chars) in `.env` - see `.env.example` for every auth variable.
+2. Apply the schema with `npm run db:migrate` (see "Database schema and migrations"). Conversations
+   created before the auth change have no owner and are no longer reachable.
+3. `npm run dev` (API) and `npm run dev:frontend`, then open http://localhost:5173.
+
+### API
+
+| Method | Endpoint | Auth | Purpose |
+|---|---|---|---|
+| POST | `/api/auth/register` | - | `fullName, email, password, confirmPassword` -> user + JWT (409 if email exists) |
+| POST | `/api/auth/login` | - | `email, password` -> user + JWT |
+| POST | `/api/auth/forgot-password` | - | `email` -> OTP emailed (same response whether or not the email exists) |
+| POST | `/api/auth/verify-otp` | - | `email, otp` -> marks the OTP verified (max 5 attempts) |
+| POST | `/api/auth/reset-password` | - | `email, otp, password, confirmPassword`; OTP must be verified first |
+| POST | `/api/auth/logout` | JWT | revokes all of the user's tokens |
+| GET | `/api/auth/me` | JWT | current user |
+| POST | `/api/chat/conversations` | JWT | create a Basic Chat conversation |
+| POST | `/api/document-chat/conversations` | JWT | create a Document Chat conversation |
+
+Errors: 400 invalid input, 401 missing/invalid/expired JWT, 404 resource missing **or owned by
+someone else** (non-disclosing), 409 duplicate email, 429 rate limited / too many OTP attempts.
+
+### Behaviour worth knowing
+
+- Passwords: bcrypt (`BCRYPT_ROUNDS`), min 8 chars with upper, lower, digit and symbol.
+- JWT: HS256 pinned, 1h default (`JWT_EXPIRES_IN`), carries the user id and a `tv` token version.
+  Every request re-checks the user, so logout and password reset revoke existing sessions at once.
+- OTP: 6 digits from `crypto.randomInt`, stored as a keyed HMAC, 5 min TTL, single use, 3 requests
+  per email per 15 min, 5 wrong attempts invalidate it.
+- Email-credit protection: unregistered emails never trigger an email. A resend cooldown
+  (`OTP_RESEND_COOLDOWN_SECONDS`, default 60) applies per email, registered or not, and a daily cap
+  (`OTP_DAILY_EMAIL_LIMIT`, default 500, counts sent emails only) returns 429 once reached.
+  Set either to 0 to disable it.
+- **Development only** (`NODE_ENV=development`): the OTP is printed in the server console and
+  returned by `/forgot-password` (the OTP screen shows it). With any other `NODE_ENV`, or none,
+  it is never logged or returned.
+  At startup the server prints a security warning if `NODE_ENV=development` is combined with a
+  remote database host or non-local `CORS_ORIGIN`, which usually means the dev setting leaked into a
+  deployed environment. Production must set `NODE_ENV=production`.
+- Rate limiters are in-memory (per process); use a shared store if you run several instances.
+- Production: set `CORS_ORIGIN`, `TRUST_PROXY` (behind a proxy) and SMTP settings; HTTP is redirected
+  to HTTPS and helmet sends HSTS.
+- The frontend keeps the JWT in `localStorage`; any 401 clears it and returns the user to login.
+
+### Tests
+
+`npm test` runs the auth suite (`src/auth/auth.test.ts`, in-memory repository, no database needed)
+plus the existing tests.

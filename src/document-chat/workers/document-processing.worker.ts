@@ -2,6 +2,7 @@ import "dotenv/config";
 import { Worker } from "bullmq";
 
 import { pool } from "../../config/database.js";
+import { prisma } from "../../config/prisma.js";
 import { createRedisConnection } from "../../config/redis.js";
 import { registerShutdown } from "../../config/shutdown.js";
 import { DOCUMENT_PROCESSING_QUEUE } from "../queues/queue-names.js";
@@ -55,7 +56,8 @@ registerShutdown(
     await worker.close(); // 1. stop taking jobs, finish active ones
     await connection.quit(); // 2. Redis
     await closeDocumentVectorStore(); // 3. LangChain vector store's own DB pool
-    await pool.end(); // 4. database
+    await prisma.$disconnect(); // 4. Prisma
+    await pool.end(); // 5. raw pool (vector search)
   },
   60_000
 );

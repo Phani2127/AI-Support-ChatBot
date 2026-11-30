@@ -1,0 +1,178 @@
+// Source of truth for the relational schema (managed with `prisma migrate`).
+//
+// Things Prisma cannot express are written by hand in the migration SQL and are only
+// *declared* here so `prisma migrate dev` does not try to drop them:
+//   - pgvector columns / HNSW indexes   (Unsupported + @@index map)
+//   - CHECK constraints                 (role, status, purpose, attempts)
+//   - expression indexes                (users_email_unique_idx, document_vectors_text_search_idx)
+// Vector similarity / hybrid search queries stay raw SQL (see src/config/database.ts).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- auth
+
+model User {
+  id           BigInt   @id @default(autoincrement())
+  fullName     String   @map("full_name") @db.VarChar(100)
+  // Stored lower-cased; uniqueness is enforced by the LOWER(email) unique index
+  // users_email_unique_idx (an expression index, created in the migration SQL).
+  email        String   @db.VarChar(254)
+  passwordHash String   @map("password_hash")
+  isActive     Boolean  @default(true) @map("is_active")
+  // Embedded in every JWT; bumping it revokes all existing sessions.
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  passwordResetOtps     PasswordResetOtp[]
+  conversations         Conversation[]
+  documentConversations DocumentConversation[]
+
+  @@map("users")
+}
+
+model PasswordResetOtp {
+  id         BigInt    @id @default(autoincrement())
+  userId     BigInt    @map("user_id")
+  purpose    String    @default("PASSWORD_RESET") @db.VarChar(30) // CHECK: 'PASSWORD_RESET'
+  otpHash    String    @map("otp_hash") @db.Char(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  attempts   Int       @default(0) // CHECK: attempts >= 0
+  isVerified Boolean   @default(false) @map("is_verified")
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, purpose, id(sort: Desc)], map: "password_reset_otps_user_recent_idx")
+  @@map("password_reset_otps")
+}
+
+// ------------------------------------------- FAQ + orders chat (SUPPORT_CHAT)
+
+model Conversation {
+  id        BigInt    @id @default(autoincrement())
+  summary   String?
+  userId    BigInt?   @map("user_id") // owner; null only for pre-auth rows (unreachable via the API)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime? @default(now()) @map("updated_at") @db.Timestamp(6)
+
+  user     User?     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  messages Message[]
+
+  @@index([userId], map: "conversations_user_id_idx")
+  @@map("conversations")
+}
+
+model Message {
+  id             BigInt    @id @default(autoincrement())
+  conversationId BigInt    @map("conversation_id")
+  role           String    @db.VarChar(20) // CHECK: 'user' | 'assistant'
+  content        String
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversation")
+
+  @@index([conversationId], map: "idx_messages_conversation_id")
+  @@map("messages")
+}
+
+model Order {
+  id           Int       @id @default(autoincrement())
+  orderNumber  String    @unique @map("order_number") @db.VarChar(50)
+  customerName String    @map("customer_name") @db.VarChar(100)
+  status       String    @db.VarChar(50)
+  totalAmount  Decimal?  @map("total_amount") @db.Decimal(10, 2)
+  createdAt    DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@map("orders")
+}
+
+// --------------------------------------------------- Document chat (DOCUMENT_CHAT)
+
+model DocumentConversation {
+  id        BigInt    @id @default(autoincrement())
+  title     String?   @db.VarChar(255)
+  userId    BigInt?   @map("user_id") // owner
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime? @default(now()) @map("updated_at") @db.Timestamp(6)
+
+  user      User?                  @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  documents ConversationDocument[]
+  messages  DocumentMessage[]
+
+  @@index([userId, id(sort: Desc)], map: "document_conversations_user_id_idx")
+  @@map("document_conversations")
+}
+
+model Document {
+  id        BigInt    @id @default(autoincrement())
+  fileName  String    @map("file_name") @db.VarChar(255)
+  fileType  String    @map("file_type") @db.VarChar(100)
+  fileSize  BigInt    @map("file_size")
+  filePath  String    @map("file_path")
+  status    String?   @default("processing") @db.VarChar(30) // 'processing' | 'completed' | 'failed'
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+
+  conversations ConversationDocument[]
+
+  @@map("documents")
+}
+
+model ConversationDocument {
+  id             BigInt    @id @default(autoincrement())
+  conversationId BigInt    @map("conversation_id")
+  documentId     BigInt    @map("document_id")
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+
+  conversation DocumentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_document_conversation")
+  document     Document             @relation(fields: [documentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversation_document")
+
+  @@unique([conversationId, documentId], map: "unique_conversation_document")
+  @@map("conversation_documents")
+}
+
+model DocumentMessage {
+  id             BigInt    @id @default(autoincrement())
+  conversationId BigInt    @map("conversation_id")
+  role           String    @db.VarChar(20) // CHECK: 'user' | 'assistant'
+  content        String
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamp(6)
+
+  conversation DocumentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_document_messages_conversation")
+
+  @@index([conversationId], map: "idx_document_messages_conversation_id")
+  @@map("document_messages")
+}
+
+// ----------------------------------------------- vector tables (raw SQL only)
+
+/// FAQ embeddings. Written and searched with raw SQL (pgvector).
+model Faq {
+  id        String                        @id @db.Uuid
+  question  String
+  answer    String
+  embedding Unsupported("vector(1536)")?
+  createdAt DateTime?                     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([embedding], map: "faqs_embedding_hnsw_idx") // HNSW, created in migration SQL
+  @@map("faqs")
+}
+
+/// Owned by LangChain's PGVectorStore; Prisma only tracks it so migrations leave it alone.
+model DocumentVector {
+  id        String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  text      String?
+  metadata  Json?
+  embedding Unsupported("vector(1536)")?
+
+  @@index([embedding], map: "document_vectors_embedding_hnsw_idx") // HNSW, created in migration SQL
+  @@map("document_vectors")
+}

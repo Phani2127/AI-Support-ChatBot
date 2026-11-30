@@ -1,7 +1,10 @@
 import "dotenv/config";
 import type { Server } from "node:http";
 import app from "./app.js";
+import { getAuthConfig } from "./auth/auth.config.js";
+import { warnIfDevModeLooksDeployed } from "./auth/dev-mode-check.js";
 import { connectDatabase, pool } from "./config/database.js";
+import { prisma } from "./config/prisma.js";
 import { registerShutdown } from "./config/shutdown.js";
 import { closeDocumentVectorStore } from "./document-chat/services/document-vector-store.service.js";
 import { closeDocumentProcessingQueue } from "./document-chat/queues/document-processing.queue.js";
@@ -26,7 +29,10 @@ function closeServer(server: Server): Promise<void> {
 
 async function startServer(): Promise<void> {
   try {
+    getAuthConfig(); // fail fast if JWT_SECRET is missing or weak
+    warnIfDevModeLooksDeployed(); // dev mode exposes OTPs; flag it if this looks like a real deployment
     await connectDatabase();
+    await prisma.$queryRaw`SELECT 1`; // fail fast if the Prisma connection is misconfigured
 
     const server = app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
@@ -36,7 +42,8 @@ async function startServer(): Promise<void> {
       await closeServer(server); // 1. no new requests, finish current ones
       await closeDocumentProcessingQueue(); // 2. queue + its Redis connection
       await closeDocumentVectorStore(); // 3. LangChain vector store's own DB pool
-      await pool.end(); // 4. database last, after nothing can query it
+      await prisma.$disconnect(); // 4. Prisma (relational tables)
+      await pool.end(); // 5. raw pool (vector search) last, after nothing can query it
     });
   } catch (error) {
     console.error("Failed to start the server:", error);

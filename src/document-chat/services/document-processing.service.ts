@@ -1,4 +1,4 @@
-import { pool } from "../../config/database.js";
+import { prisma } from "../../config/prisma.js";
 import { extractDocuments } from "./document-extraction.service.js";
 import { splitDocumentsIntoChunks } from "./document-chunk.service.js";
 import {
@@ -12,12 +12,10 @@ export async function processDocument(
   fileType: string,
 ): Promise<void> {
   try {
-    await pool.query(
-      `UPDATE documents
-       SET status = 'processing'
-       WHERE id = $1`,
-      [documentId],
-    );
+    await prisma.document.update({
+      where: { id: documentId },
+      data: { status: "processing" },
+    });
 
     const documents = await extractDocuments(filePath, fileType);
     const chunks = await splitDocumentsIntoChunks(documents);
@@ -30,12 +28,10 @@ export async function processDocument(
     // console.log("chunks", chunks);
     await addDocumentChunks(documentId, chunks);
 
-    await pool.query(
-      `UPDATE documents
-       SET status = 'completed'
-       WHERE id = $1`,
-      [documentId],
-    );
+    await prisma.document.update({
+      where: { id: documentId },
+      data: { status: "completed" },
+    });
   } catch (error) {
     console.error("Document processing failed:", error);
 
@@ -51,10 +47,8 @@ export async function processDocument(
 
 /** Final failure (no more retries): lets the UI show the document as failed. */
 export async function markDocumentFailed(documentId: number): Promise<void> {
-  await pool.query(
-    `UPDATE documents
-     SET status = 'failed'
-     WHERE id = $1`,
-    [documentId],
-  );
+  await prisma.document.update({
+    where: { id: documentId },
+    data: { status: "failed" },
+  });
 }

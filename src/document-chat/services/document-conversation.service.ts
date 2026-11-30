@@ -1,4 +1,4 @@
-import { pool } from "../../config/database.js";
+import { prisma, toNumber } from "../../config/prisma.js";
 
 export interface DocumentMessage {
   role: "user" | "assistant";
@@ -6,52 +6,53 @@ export interface DocumentMessage {
 }
 
 export async function createDocumentConversation(
+  userId: number,
   title?: string
 ): Promise<number> {
-  const result = await pool.query(
-    `INSERT INTO document_conversations (title)
-     VALUES ($1)
-     RETURNING id`,
-    [title || "New document conversation"]
-  );
+  const conversation = await prisma.documentConversation.create({
+    data: { userId, title: title || "New document conversation" },
+    select: { id: true },
+  });
 
-  return result.rows[0].id;
+  return toNumber(conversation.id);
 }
 
+/** True only when the conversation exists AND belongs to the user. */
 export async function documentConversationExists(
-  conversationId: number
+  conversationId: number,
+  userId: number
 ): Promise<boolean> {
-  const result = await pool.query(
-    `SELECT 1
-     FROM document_conversations
-     WHERE id = $1`,
-    [conversationId]
-  );
+  const count = await prisma.documentConversation.count({
+    where: { id: conversationId, userId },
+  });
 
-  return (result.rowCount ?? 0) > 0;
+  return count > 0;
 }
 
-/** Past conversations (newest first) that have documents, with their file names. */
-export async function listDocumentConversations(limit: number = 30) {
-  const result = await pool.query(
-    `SELECT
-       c.id,
-       c.title,
-       COALESCE(
-         (SELECT json_agg(d.file_name ORDER BY d.id)
-          FROM conversation_documents cd
-          JOIN documents d ON d.id = cd.document_id
-          WHERE cd.conversation_id = c.id),
-         '[]'::json
-       ) AS file_names
-     FROM document_conversations c
-     WHERE EXISTS (SELECT 1 FROM conversation_documents cd WHERE cd.conversation_id = c.id)
-     ORDER BY c.id DESC
-     LIMIT $1`,
-    [limit]
-  );
+/** The user's past conversations (newest first) that have documents, with their file names. */
+export async function listDocumentConversations(
+  userId: number,
+  limit: number = 30
+) {
+  const conversations = await prisma.documentConversation.findMany({
+    where: { userId, documents: { some: {} } },
+    orderBy: { id: "desc" },
+    take: limit,
+    select: {
+      id: true,
+      title: true,
+      documents: {
+        orderBy: { documentId: "asc" },
+        select: { document: { select: { fileName: true } } },
+      },
+    },
+  });
 
-  return result.rows as { id: number; title: string; file_names: string[] }[];
+  return conversations.map((c) => ({
+    id: toNumber(c.id),
+    title: c.title as string,
+    file_names: c.documents.map((d) => d.document.fileName),
+  }));
 }
 
 export async function saveDocumentMessage(
@@ -59,18 +60,15 @@ export async function saveDocumentMessage(
   role: "user" | "assistant",
   content: string
 ): Promise<void> {
-  await pool.query(
-    `INSERT INTO document_messages (conversation_id, role, content)
-     VALUES ($1, $2, $3)`,
-    [conversationId, role, content]
-  );
-
-  await pool.query(
-    `UPDATE document_conversations
-     SET updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1`,
-    [conversationId]
-  );
+  await prisma.$transaction([
+    prisma.documentMessage.create({
+      data: { conversationId, role, content },
+    }),
+    prisma.documentConversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    }),
+  ]);
 }
 
 /** The most recent `limit` messages, oldest first. */
@@ -78,18 +76,19 @@ export async function getDocumentMessages(
   conversationId: number,
   limit: number = 50
 ): Promise<DocumentMessage[]> {
-  const result = await pool.query(
-    `SELECT role, content
-     FROM (
-       SELECT id, role, content
-       FROM document_messages
-       WHERE conversation_id = $1
-       ORDER BY id DESC
-       LIMIT $2
-     ) recent_messages
-     ORDER BY id ASC`,
-    [conversationId, limit]
-  );
+  const recent = await prisma.documentMessage.findMany({
+    where: { conversationId },
+    orderBy: { id: "desc" },
+    take: limit,
+    select: { role: true, content: true },
+  });
 
-  return result.rows as DocumentMessage[];
+  return recent.reverse() as DocumentMessage[];
+}
+
+/** Removes every stored message of a conversation. */
+export async function clearDocumentMessages(
+  conversationId: number
+): Promise<void> {
+  await prisma.documentMessage.deleteMany({ where: { conversationId } });
 }

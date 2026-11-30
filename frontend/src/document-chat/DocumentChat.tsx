@@ -38,6 +38,9 @@ export default function DocumentChat() {
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<UploadedDocument | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [history, setHistory] = useState<ConversationSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -45,6 +48,8 @@ export default function DocumentChat() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+  const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
   const streamAbortRef = useRef<AbortController | null>(null); // in-flight answer stream
   const epochRef = useRef(0); // bumps when the chat is switched/reset to drop stale responses
   const convRef = useRef<number | null>(null); // synchronous copy of conversationId for batch uploads
@@ -52,6 +57,24 @@ export default function DocumentChat() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading, uploading]);
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+
+    if (pendingDelete && !dialog.open) {
+      dialog.showModal();
+      cancelDeleteButtonRef.current?.focus();
+    } else if (!pendingDelete && dialog.open) {
+      dialog.close();
+    }
+  }, [pendingDelete]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
   // Restore the previous conversation (documents + history) after a refresh
   useEffect(() => {
@@ -232,20 +255,39 @@ export default function DocumentChat() {
     setLoading(false);
   }
 
-  async function handleDelete(documentId: number) {
-    if (conversationId === null || deletingId !== null) return;
+  function handleDelete(documentId: number) {
+    if (conversationId === null || deletingId !== null || pendingDelete !== null) return;
     const document = documents.find((item) => item.id === documentId);
     if (!document) return;
-    if (!window.confirm(`Delete "${document.file_name}"?`)) return;
+    setDeleteError(null);
+    setPendingDelete(document);
+  }
 
-    setDeletingId(documentId);
+  async function confirmDelete() {
+    if (conversationId === null || pendingDelete === null || deletingId !== null) return;
+    const document = pendingDelete;
+    setDeletingId(document.id);
+    setDeleteError(null);
     try {
-      await api.deleteDocument(conversationId, documentId);
-      setDocuments((prev) => prev.filter((item) => item.id !== documentId));
-      push({ role: "assistant", content: `"${document.file_name}" was deleted.` });
+      const conversationDeleted = await api.deleteDocument(conversationId, document.id);
+      if (conversationDeleted) {
+        streamAbortRef.current?.abort();
+        epochRef.current += 1;
+        streamAbortRef.current = null;
+        selectConversation(null);
+        setDocuments([]);
+        setInput("");
+        setLoading(false);
+        setMessages([GREETING]);
+        setToast(`"${document.file_name}" was deleted. Its conversation and message history were also removed because no documents remained.`);
+      } else {
+        setDocuments((prev) => prev.filter((item) => item.id !== document.id));
+        setToast(`"${document.file_name}" was deleted successfully.`);
+      }
+      setPendingDelete(null);
       await refreshHistory();
     } catch (error) {
-      push({ role: "error", content: errorText(error) });
+      setDeleteError(errorText(error));
     } finally {
       setDeletingId(null);
     }
@@ -259,26 +301,26 @@ export default function DocumentChat() {
   }
 
   return (
-    <main className="chat">
-      <header className="chat-header document-chat-header">
-        <div className="chat-heading">
-          <span className="chat-title-icon documents"><Icon name="file" size={21} /></span>
+    <main className="chat relative mx-[22px] my-[18px] flex h-[calc(100%-36px)] w-[min(100%-44px,1040px)] min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-xl backdrop-blur-lg max-[700px]:mx-[11px] max-[700px]:my-[11px] max-[700px]:h-[calc(100%-22px)] max-[700px]:w-[calc(100%-22px)] max-[700px]:rounded-[19px]">
+      <header className="flex min-h-[78px] shrink-0 items-center justify-between gap-4 border-b border-border bg-gradient-to-r from-blue-soft via-surface-solid to-red-soft px-6 py-4 max-[700px]:min-h-[70px] max-[700px]:gap-2 max-[700px]:px-[15px] max-[700px]:py-3 max-[560px]:grid max-[560px]:grid-cols-1 max-[560px]:gap-2">
+        <div className="flex min-w-0 items-center gap-3 max-[420px]:gap-2">
+          <span className="grid size-[42px] shrink-0 place-items-center rounded-[14px] border border-blue/15 bg-gradient-to-br from-blue-soft to-red-soft text-blue max-[700px]:size-[37px] max-[700px]:rounded-xl"><Icon name="file" size={21} /></span>
           <div>
-            <h1>Document assistant{conversationId !== null ? ` (#${conversationId})` : ""}</h1>
-            <p>Upload files and get answers grounded in their contents</p>
+            <h1 className="m-0 text-base font-bold tracking-tight text-text max-[700px]:text-sm">Document assistant</h1>
+            <p className="mt-1 mb-0 text-xs text-muted max-[700px]:max-w-[45vw] max-[700px]:overflow-hidden max-[700px]:text-[10px] max-[700px]:text-ellipsis max-[700px]:whitespace-nowrap max-[560px]:max-w-[78vw]">Upload files and get answers grounded in their contents</p>
           </div>
         </div>
-        <div className="header-actions">
+        <div className="flex items-center gap-2 max-[560px]:justify-self-end max-[420px]:gap-1">
           <button
             type="button"
-            className={`button button-secondary${showHistory ? " selected" : ""}`}
+            className={`inline-flex min-h-[39px] items-center justify-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-[13px] font-semibold text-text transition hover:-translate-y-px hover:border-blue/45 hover:bg-blue-soft hover:text-blue max-[700px]:min-h-9 max-[700px]:px-2.5 max-[700px]:text-xs max-[420px]:px-2 ${showHistory ? "border-blue/45 bg-blue-soft text-blue" : ""}`}
             aria-expanded={showHistory}
             onClick={() => { void refreshHistory(); setShowHistory((s) => !s); }}
           >
             <Icon name="history" size={17} />
             <span>History</span>
           </button>
-          <button type="button" className="button button-secondary" onClick={newChat}>
+          <button type="button" className="inline-flex min-h-[39px] items-center justify-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-[13px] font-semibold text-text transition hover:-translate-y-px hover:border-blue/45 hover:bg-blue-soft hover:text-blue max-[700px]:min-h-9 max-[700px]:px-2.5 max-[700px]:text-xs max-[420px]:px-2" onClick={newChat}>
             <Icon name="plus" size={17} />
             <span>New chat</span>
           </button>
@@ -301,7 +343,7 @@ export default function DocumentChat() {
         onDelete={(id) => void handleDelete(id)}
       />
 
-      <div className="messages" aria-live="polite">
+      <div className="messages flex min-h-0 flex-1 flex-col gap-[19px] overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0,color-mix(in_srgb,var(--blue-soft)_46%,transparent),transparent_56%),var(--surface)] px-[clamp(16px,5vw,58px)] py-[26px] max-[700px]:gap-[15px] max-[700px]:px-[13px] max-[700px]:py-[19px]" aria-live="polite">
         {messages.map((m, i) =>
           m.content === "" ? null : (
             <MessageBubble key={i} role={m.role} content={m.content} />
@@ -315,9 +357,9 @@ export default function DocumentChat() {
         <div ref={bottomRef} />
       </div>
 
-      <form className="chat-composer" onSubmit={(e) => void handleSubmit(e)} autoComplete="off">
+      <form className="mx-6 mb-5 flex items-end gap-2.5 rounded-[17px] border border-border bg-surface-subtle p-2 shadow-sm transition focus-within:border-blue/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--blue)_10%,transparent)] max-[700px]:mx-3 max-[700px]:mb-3 max-[700px]:gap-1.5 max-[700px]:rounded-[14px] max-[700px]:p-1.5" onSubmit={(e) => void handleSubmit(e)} autoComplete="off">
         <textarea
-          className="chat-input"
+          className="min-h-[42px] max-h-[120px] min-w-0 flex-1 resize-none rounded-[11px] border-0 bg-transparent px-3 py-2.5 text-sm leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed max-[700px]:min-h-[39px] max-[700px]:px-[9px] max-[700px]:py-[9px] max-[700px]:text-[13px]"
           rows={1}
           value={input}
           onKeyDown={onKeyDown}
@@ -328,7 +370,7 @@ export default function DocumentChat() {
         />
         <button
           type="submit"
-          className="button button-primary send-button"
+          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-strong to-red px-[15px] text-[13px] font-bold text-white shadow-md transition hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-50 max-[700px]:min-h-[39px] max-[700px]:px-[11px] max-[700px]:text-xs dark:text-slate-950"
           disabled={loading || conversationId === null || !input.trim()}
           aria-label="Send message"
         >
@@ -336,6 +378,78 @@ export default function DocumentChat() {
           <Icon name="send" size={17} />
         </button>
       </form>
+
+      {pendingDelete && (
+        <dialog
+          ref={deleteDialogRef}
+          className="fixed inset-0 m-auto w-[min(440px,calc(100%-2rem))] max-w-full rounded-2xl border border-border bg-surface-solid p-0 text-text shadow-2xl backdrop:bg-slate-950/60"
+          aria-labelledby="delete-document-title"
+          aria-describedby="delete-document-description"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (deletingId === null) {
+              setDeleteError(null);
+              setPendingDelete(null);
+            }
+          }}
+        >
+          <div className="p-6 max-[700px]:p-5">
+            <div className="mb-4 grid size-11 place-items-center rounded-xl bg-red-soft text-red">
+              <Icon name="trash" size={20} />
+            </div>
+            <h2 id="delete-document-title" className="m-0 text-lg font-bold tracking-tight">
+              Delete document?
+            </h2>
+            <p id="delete-document-description" className="mt-2 mb-0 break-words text-sm leading-6 text-muted">
+              Are you sure you want to delete <strong className="font-semibold text-text">{pendingDelete.file_name}</strong>? If it is the last document, this will also delete the conversation and its message history.
+            </p>
+            {deleteError && (
+              <p className="mt-4 rounded-xl border border-red/25 bg-red-soft px-3 py-2 text-sm text-red" role="alert">
+                Could not delete the document: {deleteError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                ref={cancelDeleteButtonRef}
+                type="button"
+                className="min-h-10 rounded-xl border border-border bg-surface px-4 text-sm font-semibold text-text transition hover:bg-blue-soft disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={deletingId !== null}
+                onClick={() => {
+                  setDeleteError(null);
+                  setPendingDelete(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-red px-4 text-sm font-semibold text-white transition hover:bg-red/90 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={deletingId !== null}
+                onClick={() => void confirmDelete()}
+              >
+                {deletingId !== null && <span className="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" />}
+                {deletingId !== null ? "Deleting..." : "Delete document"}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
+
+      {toast && (
+        <div
+          className="fixed left-1/2 top-3 z-[70] flex w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 items-start gap-3 rounded-2xl border border-green/25 bg-surface-solid/95 px-4 py-3.5 text-text shadow-[0_12px_36px_color-mix(in_srgb,var(--text)_14%,transparent)] backdrop-blur-xl max-[700px]:px-3.5 max-[700px]:py-3"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-green-soft text-green">
+            <Icon name="check" size={17} />
+          </span>
+          <div className="min-w-0 pt-0.5">
+            <p className="m-0 text-[13px] font-bold text-text">Deletion complete</p>
+            <p className="mt-0.5 mb-0 break-words text-xs leading-5 text-muted">{toast}</p>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

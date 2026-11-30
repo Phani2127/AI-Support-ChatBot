@@ -3,7 +3,15 @@ import App from "./App";
 import GeminiChat from "./GeminiChat";
 import DocumentChat from "./document-chat/DocumentChat";
 import DashboardHome from "./DashboardHome";
-import { DASHBOARD_ROUTES, type DashboardRoute } from "./dashboardRoutes";
+import { AUTH_ROUTES, DASHBOARD_ROUTES, PROTECTED_ROUTES, type DashboardRoute } from "./dashboardRoutes";
+import { useAuth } from "./auth/AuthContext";
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+  VerifyOtpPage
+} from "./auth/AuthPages";
 import Icon, { type IconName } from "./Icon";
 
 type Tool = {
@@ -22,9 +30,18 @@ const TOOLS: Tool[] = [
   { path: DASHBOARD_ROUTES.documentChat, label: "Documents", icon: "file" }
 ];
 
+const ALL_ROUTES = Object.values(DASHBOARD_ROUTES) as DashboardRoute[];
+
 function currentPath(): DashboardRoute {
   const path = window.location.pathname.replace(/\/$/, "") || "/";
-  return TOOLS.find((tool) => tool.path === path)?.path ?? DASHBOARD_ROUTES.home;
+  return ALL_ROUTES.find((route) => route === path) ?? DASHBOARD_ROUTES.home;
+}
+
+/** Where to go after signing in: only known in-app paths are accepted (no open redirect). */
+function intendedPath(): DashboardRoute {
+  const next = new URLSearchParams(window.location.search).get("next");
+  const target = ALL_ROUTES.find((route) => route === next);
+  return target && !AUTH_ROUTES.includes(target) ? target : DASHBOARD_ROUTES.home;
 }
 
 function getInitialTheme(): Theme {
@@ -43,11 +60,15 @@ function getInitialTheme(): Theme {
 export default function Dashboard() {
   const [activePath, setActivePath] = useState(currentPath);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
-  const active = TOOLS.find((tool) => tool.path === activePath) ?? TOOLS[0];
+  const { user, loading, logout } = useAuth();
+  const [, setSearchVersion] = useState(0);
 
   // Keep tab in sync with browser back/forward
   useEffect(() => {
-    const onPop = () => setActivePath(currentPath());
+    const onPop = () => {
+      setActivePath(currentPath());
+      setSearchVersion((v) => v + 1);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -61,13 +82,48 @@ export default function Dashboard() {
     }
   }, [theme]);
 
-  function open(path: DashboardRoute) {
-    window.history.pushState(null, "", path);
-    setActivePath(path);
+  function navigate(to: string, options?: { replace?: boolean }) {
+    window.history[options?.replace ? "replaceState" : "pushState"](null, "", to);
+    setActivePath(currentPath());
+    setSearchVersion((v) => v + 1);
   }
 
+  function open(path: DashboardRoute) {
+    navigate(path);
+  }
+
+  const needsLogin = !user && PROTECTED_ROUTES.includes(activePath);
+  const redirectHome =
+    !!user && AUTH_ROUTES.includes(activePath) && activePath !== DASHBOARD_ROUTES.resetPassword;
+
+  // Gate both chat types behind login, remembering where the user was headed
+  useEffect(() => {
+    if (loading) return;
+    if (needsLogin) {
+      navigate(`${DASHBOARD_ROUTES.login}?next=${encodeURIComponent(activePath)}`, { replace: true });
+    } else if (redirectHome) {
+      navigate(intendedPath(), { replace: true });
+    }
+  }, [loading, needsLogin, redirectHome, activePath]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function renderActivePage() {
-    switch (active.path) {
+    // Never render a chat (and never fire its requests) before the session is known
+    if (loading || needsLogin || redirectHome) {
+      return <p className="m-auto text-sm text-muted" role="status">Loading...</p>;
+    }
+
+    const next = intendedPath();
+    switch (activePath) {
+      case DASHBOARD_ROUTES.login:
+        return <LoginPage navigate={navigate} next={next} />;
+      case DASHBOARD_ROUTES.register:
+        return <RegisterPage navigate={navigate} next={next} />;
+      case DASHBOARD_ROUTES.forgotPassword:
+        return <ForgotPasswordPage navigate={navigate} />;
+      case DASHBOARD_ROUTES.verifyOtp:
+        return <VerifyOtpPage navigate={navigate} />;
+      case DASHBOARD_ROUTES.resetPassword:
+        return <ResetPasswordPage navigate={navigate} />;
       case DASHBOARD_ROUTES.basicChat:
         return <App />;
       case DASHBOARD_ROUTES.supportChat:
@@ -80,50 +136,94 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="dash">
-      <nav className="app-nav" aria-label="Main navigation">
-        <div className="app-brand">
-          <span className="brand-mark"><Icon name="sparkles" size={22} /></span>
-          <span className="brand-copy">
-            <strong><span>AI</span> Customer Support</strong>
-            <small>AI workspace</small>
+    <div className="flex h-dvh w-full flex-col text-text">
+      <nav
+        className="relative z-10 flex min-h-[76px] flex-wrap items-center gap-x-7 gap-y-2 border-b border-border bg-[linear-gradient(100deg,var(--blue-soft),var(--surface)_48%,var(--red-soft))] px-[clamp(14px,4vw,56px)] py-3 shadow-[0_5px_22px_rgba(28,54,100,0.045)] backdrop-blur-lg max-[700px]:gap-x-4 max-[700px]:px-3 max-[700px]:pb-2"
+        aria-label="Main navigation"
+      >
+        <div className="flex shrink-0 items-center gap-3 max-[700px]:flex-1">
+          <img className="size-[42px] rounded-[14px] shadow-[0_8px_20px_rgba(40,100,223,0.24)] max-[700px]:size-[37px]" src="/logo.svg" alt="" />
+          <span className="flex flex-col gap-px">
+            <strong className="whitespace-nowrap text-[15px] tracking-[-0.45px] text-blue-strong"><span className="text-red">AI</span> Customer Support</strong>
+            <small className="text-[11px] tracking-[0.04em] text-muted max-[420px]:hidden">AI workspace</small>
           </span>
         </div>
 
-        <div className="nav-links" role="navigation" aria-label="Assistant tools">
-          {TOOLS.map((tool) => (
+        <div className="flex items-center gap-1 max-[700px]:order-3 max-[700px]:w-full max-[700px]:gap-1 max-[700px]:overflow-x-auto max-[700px]:pb-1 max-[420px]:overflow-visible" role="navigation" aria-label="Assistant tools">
+          {TOOLS.filter((tool) => user || tool.path === DASHBOARD_ROUTES.home).map((tool) => (
             <button
               key={tool.path}
               type="button"
-              className={tool.path === active.path ? "tab active" : "tab"}
-              aria-current={tool.path === active.path ? "page" : undefined}
+              className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-transparent px-3 text-[13px] font-semibold whitespace-nowrap transition-colors max-[900px]:gap-1.5 max-[900px]:px-2.5 max-[900px]:text-xs max-[700px]:min-h-9 max-[700px]:px-3 max-[420px]:flex-1 max-[420px]:px-2 ${tool.path === activePath
+                ? "bg-gradient-to-r from-blue-strong to-red text-white shadow-[0_6px_15px_color-mix(in_srgb,var(--blue)_22%,transparent)] dark:from-blue dark:to-red dark:text-slate-950"
+                : "text-muted hover:bg-surface-subtle hover:text-text"}`}
+              aria-current={tool.path === activePath ? "page" : undefined}
               aria-label={tool.label}
               title={tool.label}
               onClick={() => open(tool.path)}
             >
               <Icon name={tool.icon} size={17} />
-              <span>{tool.label}</span>
+              <span className="max-[420px]:hidden">{tool.label}</span>
             </button>
           ))}
         </div>
 
-        <div className="nav-tools">
-          <span className="workspace-status"><i />Workspace</span>
+        <div className="ml-auto flex items-center gap-3 max-[700px]:ml-0">
+          {user ? (
+            <>
+              <span className="inline-flex max-w-[200px] items-center gap-2 whitespace-nowrap text-xs text-muted max-[900px]:hidden" title={user.email}>
+                <i className="size-[7px] shrink-0 rounded-full bg-green shadow-[0_0_0_3px_color-mix(in_srgb,var(--green)_14%,transparent)]" />
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <strong className="truncate text-[13px] text-text">{user.fullName}</strong>
+                  <span className="truncate">{user.email}</span>
+                </span>
+              </span>
+              <button
+                type="button"
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-border bg-surface-solid px-3 text-xs font-semibold whitespace-nowrap text-text transition hover:-translate-y-px hover:border-red/60 max-[700px]:min-h-9 max-[700px]:px-2.5"
+                onClick={async () => {
+                  await logout();
+                  navigate(DASHBOARD_ROUTES.login, { replace: true });
+                }}
+              >
+                Logout
+              </button>
+            </>
+          ) : (
+            !loading && !AUTH_ROUTES.includes(activePath) && (
+              <>
+                <button
+                  type="button"
+                  className="inline-flex min-h-[38px] items-center rounded-xl border border-border bg-surface-solid px-3 text-xs font-semibold whitespace-nowrap text-text transition hover:-translate-y-px hover:border-blue/45 max-[700px]:min-h-9 max-[700px]:px-2.5"
+                  onClick={() => navigate(DASHBOARD_ROUTES.login)}
+                >
+                  Log in
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex min-h-[38px] items-center rounded-xl bg-gradient-to-r from-blue-strong to-red px-3 text-xs font-semibold whitespace-nowrap text-white shadow-sm transition hover:-translate-y-px max-[700px]:min-h-9 max-[700px]:px-2.5 dark:text-slate-950"
+                  onClick={() => navigate(`${DASHBOARD_ROUTES.register}?next=${encodeURIComponent(intendedPath())}`)}
+                >
+                  Register
+                </button>
+              </>
+            )
+          )}
           <button
             type="button"
-            className="theme-toggle"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-border bg-gradient-to-r from-surface-solid to-blue-soft/40 px-3 text-xs font-semibold whitespace-nowrap text-text transition hover:-translate-y-px hover:border-red/60 max-[700px]:min-h-9 max-[700px]:px-2.5"
             aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
             aria-pressed={theme === "dark"}
             title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
             onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}
           >
-            <Icon name={theme === "light" ? "moon" : "sun"} size={17} />
-            <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
+            <Icon className="text-red" name={theme === "light" ? "moon" : "sun"} size={17} />
+            <span className="max-[420px]:hidden">{theme === "light" ? "Dark mode" : "Light mode"}</span>
           </button>
         </div>
       </nav>
 
-      <div className="dash-content" key={active.path}>{renderActivePage()}</div>
+      <div className="flex min-h-0 flex-1 justify-center" key={activePath}>{renderActivePage()}</div>
     </div>
   );
 }

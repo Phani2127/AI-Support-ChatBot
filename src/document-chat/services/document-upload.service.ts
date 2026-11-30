@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileTypeFromFile } from "file-type";
-import { pool } from "../../config/database.js";
+import { prisma, toNumber } from "../../config/prisma.js";
 
 export interface UploadedDocument {
   id: number;
@@ -10,7 +10,7 @@ export interface UploadedDocument {
   file_size: number;
   file_path: string;
   status: string;
-  created_at: Date;
+  created_at: Date | null;
 }
 
 const ALLOWED_EXTENSIONS = [
@@ -81,51 +81,34 @@ export async function saveAndAttachDocument(
   file: Express.Multer.File,
   conversationId: number
 ): Promise<UploadedDocument> {
-  const client = await pool.connect();
+  return prisma.$transaction(async (tx) => {
+    // Lock the conversation so concurrent uploads/deletes serialize.
+    const locked = await tx.$queryRaw<{ id: bigint }[]>`
+      SELECT id FROM document_conversations WHERE id = ${conversationId} FOR UPDATE`;
 
-  try {
-    await client.query("BEGIN");
-
-    const conversation = await client.query(
-      `SELECT id
-       FROM document_conversations
-       WHERE id = $1
-       FOR UPDATE`,
-      [conversationId]
-    );
-
-    if (conversation.rows.length === 0) {
+    if (locked.length === 0) {
       throw new Error("Document conversation not found.");
     }
 
-    const documentResult = await client.query(
-      `INSERT INTO documents (
-        file_name,
-        file_type,
-        file_size,
-        file_path,
-        status
-      )
-      VALUES ($1, $2, $3, $4, $5)
-      RETURNING *`,
-      [file.originalname, file.mimetype, file.size, file.path, "processing"]
-    );
+    const document = await tx.document.create({
+      data: {
+        fileName: file.originalname,
+        fileType: file.mimetype,
+        fileSize: file.size,
+        filePath: file.path,
+        status: "processing",
+        conversations: { create: { conversationId } },
+      },
+    });
 
-    const document = documentResult.rows[0] as UploadedDocument;
-
-    await client.query(
-      `INSERT INTO conversation_documents (conversation_id, document_id)
-       VALUES ($1, $2)`,
-      [conversationId, document.id]
-    );
-
-    await client.query("COMMIT");
-
-    return document;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    return {
+      id: toNumber(document.id),
+      file_name: document.fileName,
+      file_type: document.fileType,
+      file_size: toNumber(document.fileSize),
+      file_path: document.filePath,
+      status: document.status ?? "processing",
+      created_at: document.createdAt,
+    };
+  });
 }

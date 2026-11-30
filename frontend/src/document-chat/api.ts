@@ -1,3 +1,4 @@
+import { authFetch } from "../auth/session";
 import type { ConversationSummary, DocumentStatus, UploadedDocument } from "./types";
 
 function toDocument(d: { id: number; file_name: string; status?: string }): UploadedDocument {
@@ -19,7 +20,7 @@ export const ACCEPTED_LABEL = "PDF, Word, Excel, TXT, CSV, PNG, JPG, WebP";
 async function request(url: string, init?: RequestInit) {
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await authFetch(url, init);
   } catch {
     throw new Error("Could not reach the server.");
   }
@@ -86,12 +87,13 @@ export async function uploadDocument(
   return { id: json.document.id, file_name: json.document.fileName, status: "processing" };
 }
 
-export async function deleteDocument(conversationId: number, documentId: number): Promise<void> {
+export async function deleteDocument(conversationId: number, documentId: number): Promise<boolean> {
   const { res, json } = await request(
     `${BASE}/conversations/${conversationId}/documents/${documentId}`,
     { method: "DELETE" }
   );
   if (!res.ok) throw new Error(json.error || "Could not delete the document.");
+  return json.conversationDeleted === true;
 }
 
 /**
@@ -107,7 +109,7 @@ export async function streamMessage(
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}/conversations/${conversationId}/messages/stream`, {
+    res = await authFetch(`${BASE}/conversations/${conversationId}/messages/stream`, {
       ...jsonPost({ message }),
       signal
     });

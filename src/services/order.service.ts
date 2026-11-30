@@ -1,5 +1,4 @@
-
-import { pool } from "../config/database.js";
+import { prisma } from "../config/prisma.js";
 
 export interface Order {
   order_number: string;
@@ -11,24 +10,25 @@ export interface Order {
 export async function getOrderStatus(
   orderNumber: string
 ): Promise<Order | null> {
+  const order = await prisma.order.findUnique({
+    where: { orderNumber },
+    select: {
+      orderNumber: true,
+      customerName: true,
+      status: true,
+      totalAmount: true,
+    },
+  });
 
-  const result = await pool.query(
-    `
-    SELECT
-      order_number,
-      customer_name,
-      status,
-      total_amount
-    FROM orders
-    WHERE order_number = $1
-    LIMIT 1
-    `,
-    [orderNumber]
-  );
-
-  if (result.rows.length === 0) {
+  if (!order) {
     return null;
   }
 
-  return result.rows[0] as Order;
+  return {
+    order_number: order.orderNumber,
+    customer_name: order.customerName,
+    status: order.status,
+    // Decimals were returned as strings by the pg driver; keep that contract.
+    total_amount: order.totalAmount?.toFixed(2) ?? "",
+  };
 }

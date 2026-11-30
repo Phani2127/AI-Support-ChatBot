@@ -8,6 +8,7 @@ import {
   getConversation,
   saveMessage
 } from "../services/memory-conversation.service.js";
+import { currentUser } from "../auth/authenticate.middleware.js";
 import { ChatRequest, ChatResponse } from "../types/chat.types.js";
 
 export async function chatController(
@@ -16,6 +17,7 @@ export async function chatController(
 ): Promise<void> {
 
   try {
+    const userId = currentUser(req).id; // identity comes from the verified JWT only
     const { conversationId, message } = (req.body ?? {}) as Partial<ChatRequest>;
 
     // Validate incoming message
@@ -38,7 +40,7 @@ export async function chatController(
     // Reuse an existing conversation or start a new one
     let id = conversationId;
     if (id !== undefined) {
-      if (typeof id !== "string" || !getConversation(id)) {
+      if (typeof id !== "string" || !getConversation(id, userId)) {
         res.status(404).json({
           success: false,
           message: "Conversation not found"
@@ -46,19 +48,19 @@ export async function chatController(
         return;
       }
     } else {
-      id = createConversation();
+      id = createConversation(userId);
     }
 
     // Send the full history plus the new message to the AI
-    const history = getConversation(id)!;
+    const history = getConversation(id, userId)!;
     const reply = await generateAIResponse([
       ...history,
       { role: "user", content: message }
     ]);
 
     // Only store the turn once the AI answered successfully
-    saveMessage(id, { role: "user", content: message });
-    saveMessage(id, { role: "assistant", content: reply });
+    saveMessage(id, userId, { role: "user", content: message });
+    saveMessage(id, userId, { role: "assistant", content: reply });
 
     const data: ChatResponse = { conversationId: id, reply };
 
@@ -78,6 +80,7 @@ export async function streamChatController(
   req: Request,
   res: Response
 ): Promise<void> {
+  const userId = currentUser(req).id; // identity comes from the verified JWT only
   const { conversationId, message } = (req.body ?? {}) as Partial<ChatRequest>;
 
   if (typeof message !== "string" || !message.trim()) {
@@ -90,8 +93,8 @@ export async function streamChatController(
 
   let id: string;
   if (conversationId === undefined) {
-    id = createConversation();
-  } else if (typeof conversationId === "string" && getConversation(conversationId)) {
+    id = createConversation(userId);
+  } else if (typeof conversationId === "string" && getConversation(conversationId, userId)) {
     id = conversationId;
   } else {
     res.status(404).json({
@@ -101,7 +104,7 @@ export async function streamChatController(
     return;
   }
 
-  const history = getConversation(id);
+  const history = getConversation(id, userId);
   if (!history) {
     res.status(404).json({
       success: false,
@@ -150,8 +153,8 @@ export async function streamChatController(
       sendEvent({ token: reply });
     }
 
-    saveMessage(id, { role: "user", content: userMessage });
-    saveMessage(id, { role: "assistant", content: reply });
+    saveMessage(id, userId, { role: "user", content: userMessage });
+    saveMessage(id, userId, { role: "assistant", content: reply });
     sendEvent({ done: true });
     res.end();
   } catch (error) {
@@ -161,4 +164,18 @@ export async function streamChatController(
     sendEvent({ error: "Something went wrong while processing your request." });
     res.end();
   }
+}
+
+/** POST /api/chat/conversations - start an empty basic-chat conversation owned by the caller. */
+export function createChatConversationController(
+  req: Request,
+  res: Response
+): void {
+  const conversationId = createConversation(currentUser(req).id);
+
+  res.status(201).json({
+    success: true,
+    message: "Conversation created successfully.",
+    conversationId
+  });
 }

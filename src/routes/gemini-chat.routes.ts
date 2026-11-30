@@ -11,12 +11,14 @@ import {
   saveMessage,
   SUMMARY_MIN_MESSAGES,
 } from "../services/conversation.service.js";
+import { currentUser } from "../auth/authenticate.middleware.js";
 import { generateConversationSummary } from "../services/conversation-summary.service.js";
 
 const router = Router();
 
 router.post("/", async (req: Request, res: Response) => {
   try {
+    const userId = currentUser(req).id; // identity comes from the verified JWT only
     const { message, conversationId } = req.body ?? {};
 
     // Validate the incoming message
@@ -31,14 +33,14 @@ router.post("/", async (req: Request, res: Response) => {
     let id: number;
     if (conversationId !== undefined && conversationId !== null) {
       id = Number(conversationId);
-      if (!Number.isInteger(id) || !(await conversationExists(id))) {
+      if (!Number.isInteger(id) || !(await conversationExists(id, userId))) {
         return res.status(404).json({
           success: false,
           message: "Conversation not found.",
         });
       }
     } else {
-      id = await createConversation();
+      id = await createConversation(userId);
     }
     const history = (await getConversationHistory(id)).map((m) => ({
       role: m.role,

@@ -1,6 +1,6 @@
 
 import "dotenv/config";
-import { pool } from "../config/database.js";
+import { prisma } from "../config/prisma.js";
 import { getOrderStatus } from "../services/order.service.js";
 
 async function main() {
@@ -18,7 +18,7 @@ async function main() {
   } catch (error) {
     console.error("Error:", error);
   } finally {
-    await pool.end();
+    await prisma.$disconnect();
   }
 }
 

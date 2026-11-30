@@ -4,8 +4,8 @@ import {
   HumanMessage,
   type BaseMessage,
 } from "@langchain/core/messages";
-import { pool } from "../../config/database.js";
 import {
+  clearDocumentMessages,
   getDocumentMessages,
   saveDocumentMessage,
 } from "./document-conversation.service.js";
@@ -42,9 +42,6 @@ export class DocumentChatMessageHistory extends BaseListChatMessageHistory {
   }
 
   async clear(): Promise<void> {
-    await pool.query(
-      `DELETE FROM document_messages WHERE conversation_id = $1`,
-      [this.conversationId]
-    );
+    await clearDocumentMessages(this.conversationId);
   }
 }
