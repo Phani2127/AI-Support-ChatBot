@@ -30,6 +30,47 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build: { context: ., target: app }
+    restart: unless-stopped
+    env_file: .env
+    environment: &app-env
+      NODE_ENV: ${NODE_ENV:-production}
+      FORCE_HTTPS: "false"          # plain http on localhost
+      PORT: "3003"
+      DB_HOST: postgres             # service names, not localhost
+      DB_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/server.js"]
+    ports:
+      - "3003:3003"
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: { context: ., target: app }
+    restart: unless-stopped
+    env_file: .env
+    environment: *app-env
+    command: ["node", "dist/document-chat/workers/document-processing.worker.js"]
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      api: { condition: service_started }
+
+  web:
+    build: { context: ., target: web }
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
 volumes:
+  uploads:
   postgres_data:
   redis_data:

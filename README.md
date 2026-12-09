@@ -233,6 +233,72 @@ guarantees. In particular, keyword rank depends on the terms and contents in
 your documents. Evaluate representative questions and inspect retrieval logs
 before tuning either threshold.
 
+## Run everything with Docker (easiest)
+
+This starts the whole app - UI, API, document worker, PostgreSQL (pgvector) and Redis -
+with one command. The only things you need installed are **Docker Desktop** and a
+**Google Gemini API key**; Node.js is not required.
+
+1. **Get the code** and open a terminal in the project root (the folder containing
+   `docker-compose.yml`).
+2. **Create `.env`** from the template and edit it:
+
+   ```bash
+   cp .env.example .env
+   # PowerShell: Copy-Item .env.example .env
+   ```
+
+   Set at least `GEMINI_API_KEY`, `DB_PASSWORD`, and `JWT_SECRET` (32+ random characters).
+   Leave `DB_HOST` / `REDIS_HOST` as they are - Compose overrides them with the container
+   names.
+3. **Build and start everything:**
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   The first build takes a few minutes. Database migrations are applied automatically
+   when the API starts.
+4. **Open http://localhost:8080** and register an account.
+5. *(Optional)* **Load sample data:**
+
+   ```bash
+   # sample orders for the order-lookup demo
+   docker compose exec -T postgres psql -U admin -d support_db < docker/postgres/seed.sql
+   # PowerShell: Get-Content .\docker\postgres\seed.sql | docker compose exec -T postgres psql -U admin -d support_db
+
+   # sample FAQs and their embeddings (calls Gemini; run once - it is not idempotent)
+   docker compose exec api node dist/scripts/ingest-faqs.js
+   ```
+
+   Use your own `DB_USER` / `DB_NAME` if you changed them.
+
+| Service | What it is | Address |
+|---------|------------|---------|
+| `web` | React UI behind nginx (proxies `/api` to the API) | http://localhost:8080 |
+| `api` | Express API | http://localhost:3003 |
+| `worker` | Processes uploaded documents (needed for Document Chat) | - |
+| `postgres` / `redis` | Database and queue | ports from `DB_PORT` (default 5433) / `REDIS_PORT` |
+
+Everyday commands:
+
+```bash
+docker compose logs -f api worker   # follow logs
+docker compose ps                   # check status
+docker compose down                 # stop (data is kept)
+docker compose down -v              # stop and delete the database and uploads
+docker compose up -d --build        # rebuild after changing code
+```
+
+Notes:
+
+- With `NODE_ENV=development` in `.env`, password-reset OTPs appear on screen and in the
+  API log. With `NODE_ENV=production` (the default if unset) you must configure `SMTP_*`
+  to receive them.
+- If port 8080, 3003, 5433 or 6379 is already in use, change the host side of the
+  `ports:` mapping in `docker-compose.yml` (or `DB_PORT` / `REDIS_PORT` in `.env`).
+- To develop with hot reload instead, use the manual setup below.
+
 ## Getting started (new clone)
 
 Follow these steps once to get a working copy running on your machine. Commands
